@@ -1,0 +1,146 @@
+"""Theme support: follow the desktop session or pick a built-in theme."""
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
+
+THEMES = ["System", "Refrain Dark", "Refrain Light", "Catppuccin Mocha", "Nord"]
+
+_DARK = {
+    "window": "#1e1f24",
+    "base": "#17181c",
+    "alt": "#22232a",
+    "text": "#e6e6ea",
+    "subtext": "#9a9aa5",
+    "accent": "#8b7cf6",
+    "accent_text": "#ffffff",
+    "border": "#33343c",
+}
+_LIGHT = {
+    "window": "#f4f4f6",
+    "base": "#ffffff",
+    "alt": "#ececf0",
+    "text": "#24242a",
+    "subtext": "#6a6a75",
+    "accent": "#6a5ae0",
+    "accent_text": "#ffffff",
+    "border": "#d4d4dc",
+}
+_MOCHA = {
+    "window": "#1e1e2e",
+    "base": "#181825",
+    "alt": "#242438",
+    "text": "#cdd6f4",
+    "subtext": "#a6adc8",
+    "accent": "#cba6f7",
+    "accent_text": "#1e1e2e",
+    "border": "#45475a",
+}
+_NORD = {
+    "window": "#2e3440",
+    "base": "#272c36",
+    "alt": "#353c4a",
+    "text": "#eceff4",
+    "subtext": "#d8dee9",
+    "accent": "#88c0d0",
+    "accent_text": "#2e3440",
+    "border": "#4c566a",
+}
+
+_QSS = """
+QMainWindow, QDialog {{ background: {window}; }}
+QWidget {{ color: {text}; font-size: 13px; }}
+QToolBar {{ background: {window}; border: none; spacing: 6px; padding: 6px; }}
+QLineEdit, QComboBox, QSpinBox {{
+    background: {base}; border: 1px solid {border}; border-radius: 6px;
+    padding: 5px 8px; selection-background-color: {accent};
+}}
+QLineEdit:focus {{ border: 1px solid {accent}; }}
+QPushButton {{
+    background: {alt}; border: 1px solid {border}; border-radius: 6px; padding: 6px 14px;
+}}
+QPushButton:hover {{ background: {border}; }}
+QPushButton:pressed {{ background: {accent}; color: {accent_text}; }}
+QPushButton#accentButton {{ background: {accent}; color: {accent_text}; border: none; }}
+QPushButton#accentButton:hover {{ background: {accent}; }}
+QTableView {{
+    background: {base}; alternate-background-color: {alt};
+    border: 1px solid {border}; border-radius: 8px; gridline-color: transparent;
+    selection-background-color: {accent}; selection-color: {accent_text};
+}}
+QHeaderView::section {{
+    background: {window}; color: {subtext}; border: none;
+    padding: 6px 8px; font-weight: 600;
+}}
+QTableView::item {{ padding: 4px 6px; border: none; }}
+QSlider::groove:horizontal {{
+    height: 5px; background: {border}; border-radius: 2px;
+}}
+QSlider::sub-page:horizontal {{ background: {accent}; border-radius: 2px; }}
+QSlider::handle:horizontal {{
+    background: {text}; width: 14px; height: 14px; margin: -5px 0; border-radius: 7px;
+}}
+QSlider::handle:horizontal:hover {{ background: {accent}; }}
+QSlider::groove:vertical {{ width: 5px; background: {border}; border-radius: 2px; }}
+QSlider::add-page:vertical {{ background: {accent}; border-radius: 2px; }}
+QSlider::handle:vertical {{
+    background: {text}; width: 14px; height: 14px; margin: 0 -5px; border-radius: 7px;
+}}
+QMenu {{ background: {alt}; border: 1px solid {border}; border-radius: 6px; padding: 4px; }}
+QMenu::item {{ padding: 6px 24px; border-radius: 4px; }}
+QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
+QStatusBar {{ background: {window}; color: {subtext}; }}
+QLabel#nowPlayingTitle {{ font-size: 15px; font-weight: 700; }}
+QLabel#nowPlayingArtist {{ color: {subtext}; }}
+QLabel#sectionTitle {{ font-size: 18px; font-weight: 700; padding: 4px; }}
+QToolTip {{ background: {alt}; color: {text}; border: 1px solid {border}; padding: 4px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {border}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: {accent}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {border}; border-radius: 4px; min-width: 30px; }}
+QCheckBox::indicator {{
+    width: 16px; height: 16px; border: 1px solid {border}; border-radius: 4px; background: {base};
+}}
+QCheckBox::indicator:checked {{ background: {accent}; border-color: {accent}; }}
+"""
+
+
+def _palette(c):
+    p = QPalette()
+    p.setColor(QPalette.Window, QColor(c["window"]))
+    p.setColor(QPalette.WindowText, QColor(c["text"]))
+    p.setColor(QPalette.Base, QColor(c["base"]))
+    p.setColor(QPalette.AlternateBase, QColor(c["alt"]))
+    p.setColor(QPalette.Text, QColor(c["text"]))
+    p.setColor(QPalette.Button, QColor(c["alt"]))
+    p.setColor(QPalette.ButtonText, QColor(c["text"]))
+    p.setColor(QPalette.ToolTipBase, QColor(c["alt"]))
+    p.setColor(QPalette.ToolTipText, QColor(c["text"]))
+    p.setColor(QPalette.Highlight, QColor(c["accent"]))
+    p.setColor(QPalette.HighlightedText, QColor(c["accent_text"]))
+    p.setColor(QPalette.PlaceholderText, QColor(c["subtext"]))
+    p.setColor(QPalette.Disabled, QPalette.Text, QColor(c["subtext"]))
+    p.setColor(QPalette.Disabled, QPalette.ButtonText, QColor(c["subtext"]))
+    return p
+
+
+def _is_system_dark():
+    hints = QGuiApplication.styleHints()
+    return hints.colorScheme() == Qt.ColorScheme.Dark
+
+
+def apply_theme(app, name):
+    """Apply a theme by name.  ``System`` follows the desktop light/dark scheme."""
+    app.setStyle("Fusion")
+    if name == "System":
+        colors = _DARK if _is_system_dark() else _LIGHT
+    else:
+        colors = {
+            "Refrain Dark": _DARK,
+            "Refrain Light": _LIGHT,
+            "Catppuccin Mocha": _MOCHA,
+            "Nord": _NORD,
+        }.get(name, _DARK)
+    app.setPalette(_palette(colors))
+    app.setStyleSheet(_QSS.format(**colors))

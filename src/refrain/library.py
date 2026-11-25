@@ -1,0 +1,272 @@
+"""SQLite-backed music library.
+
+The database stores metadata and absolute paths only — audio files are never
+copied, moved or modified by the scanner.
+"""
+
+import os
+import sqlite3
+import threading
+from pathlib import Path
+
+from .tags import SUPPORTED_EXTENSIONS, Tags, read_tags
+
+DEFAULT_DB_PATH = (
+    Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
+    / "refrain"
+    / "library.db"
+)
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tracks (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    artist TEXT NOT NULL DEFAULT '',
+    album TEXT NOT NULL DEFAULT '',
+    album_artist TEXT NOT NULL DEFAULT '',
+    genre TEXT NOT NULL DEFAULT '',
+    year TEXT NOT NULL DEFAULT '',
+    track TEXT NOT NULL DEFAULT '',
+    duration REAL NOT NULL DEFAULT 0,
+    mtime REAL NOT NULL DEFAULT 0,
+    size INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
+CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album);
+
+CREATE TABLE IF NOT EXISTS sources (
+    path TEXT PRIMARY KEY
+);
+"""
+
+
+class Track:
+    COLUMNS = (
+        "id",
+        "path",
+        "title",
+        "artist",
+        "album",
+        "album_artist",
+        "genre",
+        "year",
+        "track",
+        "duration",
+    )
+
+    def __init__(
+        self,
+        id,
+        path,
+        title="",
+        artist="",
+        album="",
+        album_artist="",
+        genre="",
+        year="",
+        track="",
+        duration=0.0,
+    ):
+        self.id = id
+        self.path = path
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.album_artist = album_artist
+        self.genre = genre
+        self.year = year
+        self.track = track
+        self.duration = duration
+
+    @classmethod
+    def from_row(cls, row):
+        return cls(**{key: row[key] for key in cls.COLUMNS})
+
+
+def iter_audio_files(roots):
+    """Yield supported audio files under *roots*, sorted, following nothing exotic."""
+    for root in roots:
+        root = Path(root)
+        if root.is_file() and root.suffix.lower() in SUPPORTED_EXTENSIONS:
+            yield root
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            for name in sorted(filenames):
+                p = Path(dirpath) / name
+                if p.suffix.lower() in SUPPORTED_EXTENSIONS:
+                    yield p
+
+
+class Library:
+    """Thread-safe wrapper around the SQLite database."""
+
+    def __init__(self, db_path=DEFAULT_DB_PATH):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock, self._conn:
+            self._conn.executescript(_SCHEMA)
+
+    def close(self):
+        with self._lock:
+            self._conn.close()
+
+    # ------------------------------------------------------------------ sources
+
+    def add_source(self, path):
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO sources(path) VALUES (?)", (str(Path(path).resolve()),)
+            )
+
+    def sources(self):
+        with self._lock:
+            rows = self._conn.execute("SELECT path FROM sources ORDER BY path").fetchall()
+        return [r["path"] for r in rows]
+
+    # ------------------------------------------------------------------ scanning
+
+    def scan(
+        self,
+        roots,
+        progress=None,
+    ):
+        """Scan *roots*, adding new files and re-reading changed ones.
+
+        Returns ``(added, updated)``.  Files are opened read-only; nothing is
+        written outside the database.  Existing rows for files that vanished
+        from disk are pruned.
+        """
+        roots = list(roots)
+        for root in roots:
+            self.add_source(root)
+        added = updated = 0
+        files = list(iter_audio_files(roots))
+        with self._lock:
+            known = {
+                row["path"]: (row["mtime"], row["size"])
+                for row in self._conn.execute("SELECT path, mtime, size FROM tracks")
+            }
+        seen = set()
+        for index, path in enumerate(files):
+            resolved = str(path.resolve())
+            seen.add(resolved)
+            if progress:
+                progress(index + 1, len(files), path)
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            previous = known.get(resolved)
+            if previous and previous[0] == stat.st_mtime and previous[1] == stat.st_size:
+                continue
+            try:
+                tags = read_tags(path)
+            except Exception:
+                # Unreadable/corrupt file: index it by filename rather than fail the scan.
+                tags = Tags(title=path.stem)
+            self._upsert(resolved, tags, stat.st_mtime, stat.st_size)
+            if previous:
+                updated += 1
+            else:
+                added += 1
+        self._prune_missing(seen, roots)
+        return added, updated
+
+    def _upsert(self, path, tags, mtime, size):
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO tracks(path, title, artist, album, album_artist, genre, year,
+                                   track, duration, mtime, size)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(path) DO UPDATE SET
+                    title=excluded.title, artist=excluded.artist, album=excluded.album,
+                    album_artist=excluded.album_artist, genre=excluded.genre,
+                    year=excluded.year, track=excluded.track, duration=excluded.duration,
+                    mtime=excluded.mtime, size=excluded.size
+                """,
+                (
+                    path,
+                    tags.title,
+                    tags.artist,
+                    tags.album,
+                    tags.album_artist,
+                    tags.genre,
+                    tags.year,
+                    tags.track,
+                    tags.duration,
+                    mtime,
+                    size,
+                ),
+            )
+
+    def _prune_missing(self, seen, roots):
+        root_paths = [Path(r).resolve() for r in roots]
+
+        def under_roots(path):
+            p = Path(path)
+            return any(p == root or root in p.parents for root in root_paths)
+
+        with self._lock, self._conn:
+            rows = self._conn.execute("SELECT id, path FROM tracks").fetchall()
+            stale = [
+                r["id"]
+                for r in rows
+                if under_roots(r["path"])
+                and (r["path"] not in seen or not Path(r["path"]).exists())
+            ]
+            self._conn.executemany("DELETE FROM tracks WHERE id = ?", [(i,) for i in stale])
+
+    # ------------------------------------------------------------------ queries
+
+    def tracks(self, search=""):
+        sql = "SELECT * FROM tracks"
+        params = ()
+        if search:
+            like = f"%{search}%"
+            sql += " WHERE title LIKE ? OR artist LIKE ? OR album LIKE ? OR genre LIKE ?"
+            params = (like, like, like, like)
+        sql += " ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, track, title COLLATE NOCASE"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [Track.from_row(r) for r in rows]
+
+    def get(self, track_id):
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        if row is None:
+            return None
+        return Track.from_row(row)
+
+    def update_tags(self, track_id, tags):
+        """Update the cached metadata after a successful on-disk tag write."""
+        stat = None
+        with self._lock:
+            row = self._conn.execute("SELECT path FROM tracks WHERE id = ?", (track_id,)).fetchone()
+        if row:
+            stat = os.stat(row["path"])
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                UPDATE tracks SET title=?, artist=?, album=?, album_artist=?, genre=?,
+                                  year=?, track=?, mtime=?, size=?
+                WHERE id = ?
+                """,
+                (
+                    tags.title,
+                    tags.artist,
+                    tags.album,
+                    tags.album_artist,
+                    tags.genre,
+                    tags.year,
+                    tags.track,
+                    stat.st_mtime if stat else 0,
+                    stat.st_size if stat else 0,
+                    track_id,
+                ),
+            )

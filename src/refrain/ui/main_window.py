@@ -1,0 +1,618 @@
+"""Refrain main window: library view, playback bar, tray, MPRIS bridge."""
+
+import logging
+import random
+from pathlib import Path
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, Qt, QThread, Signal
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QStyle,
+    QSystemTrayIcon,
+    QTableView,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import APP_NAME
+from ..library import Track
+from ..tags import read_tags, write_tags
+from ..theme import THEMES, apply_theme
+from .eq_dialog import EqualizerDialog
+from .tag_editor import TagEditorDialog
+
+log = logging.getLogger(__name__)
+
+COLUMNS = ["Title", "Artist", "Album", "Track", "Year", "Genre", "Length"]
+
+
+def format_duration(seconds):
+    seconds = int(seconds or 0)
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+class TracksModel(QAbstractTableModel):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._tracks = []
+
+    def set_tracks(self, tracks):
+        self.beginResetModel()
+        self._tracks = tracks
+        self.endResetModel()
+
+    def track_at(self, row):
+        if 0 <= row < len(self._tracks):
+            return self._tracks[row]
+        return None
+
+    @property
+    def tracks(self):
+        return self._tracks
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self._tracks)
+
+    def columnCount(self, parent=QModelIndex()):
+        return len(COLUMNS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return COLUMNS[section]
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        track = self._tracks[index.row()]
+        if role == Qt.DisplayRole:
+            values = [
+                track.title,
+                track.artist,
+                track.album,
+                track.track,
+                track.year,
+                track.genre,
+                format_duration(track.duration),
+            ]
+            return values[index.column()]
+        if role == Qt.TextAlignmentRole and index.column() in (3, 4, 6):
+            return Qt.AlignRight | Qt.AlignVCenter
+        if role == Qt.UserRole:
+            return track.id
+        return None
+
+
+class ScanWorker(QThread):
+    progressed = Signal(int, int, str)
+    finished_scan = Signal(int, int)
+
+    def __init__(self, library, roots, parent=None):
+        super().__init__(parent)
+        self._library = library
+        self._roots = roots
+
+    def run(self):
+        try:
+            added, updated = self._library.scan(
+                self._roots,
+                progress=lambda done, total, path: self.progressed.emit(done, total, str(path)),
+            )
+            self.finished_scan.emit(added, updated)
+        except Exception:
+            log.exception("Library scan failed")
+            self.finished_scan.emit(0, 0)
+
+
+class _Bridge(QObject):
+    """Marshals mpv-thread and D-Bus-thread callbacks onto the Qt thread."""
+
+    player_event = Signal(str, object)
+    mpris_action = Signal(str, object)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, app, library, player, mpris):
+        super().__init__()
+        self.app = app
+        self.library = library
+        self.player = player
+        self.mpris = mpris
+        self.settings = app.settings
+        self._queue = []
+        self._current = None
+        self._shuffle = False
+        self._repeat = "None"  # None | All | One
+        self._seeking = False
+        self._scan_worker = None
+        self._really_quit = False
+
+        self.setWindowTitle(APP_NAME)
+        self.resize(1100, 700)
+        self._build_ui()
+        self._build_tray()
+        self._wire_events()
+        self._restore_settings()
+        self.refresh_library()
+
+    # ------------------------------------------------------------------ UI
+
+    def _build_ui(self):
+        toolbar = QToolBar()
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+
+        add_action = QAction("Add Folder…", self)
+        add_action.triggered.connect(self.add_folder)
+        rescan_action = QAction("Rescan", self)
+        rescan_action.triggered.connect(self.rescan)
+        eq_action = QAction("Equalizer", self)
+        eq_action.triggered.connect(self.show_equalizer)
+        toolbar.addAction(add_action)
+        toolbar.addAction(rescan_action)
+        toolbar.addAction(eq_action)
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        toolbar.addWidget(spacer)
+        toolbar.addWidget(QLabel("Theme:"))
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems(THEMES)
+        self.theme_combo.currentTextChanged.connect(self._theme_changed)
+        toolbar.addWidget(self.theme_combo)
+
+        central = QWidget()
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(12, 6, 12, 6)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search title, artist, album, genre…")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.refresh_library)
+        layout.addWidget(self.search)
+
+        self.model = TracksModel(self)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.doubleClicked.connect(self._row_activated)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        layout.addWidget(self.table, 1)
+
+        layout.addLayout(self._build_player_bar())
+        self.setCentralWidget(central)
+        self.statusBar().showMessage("Add a folder to get started.")
+
+    def _build_player_bar(self):
+        bar = QVBoxLayout()
+
+        seek_row = QHBoxLayout()
+        self.time_label = QLabel("0:00")
+        self.duration_label = QLabel("0:00")
+        self.seek = QSlider(Qt.Horizontal)
+        self.seek.setRange(0, 1000)
+        self.seek.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.seek.sliderReleased.connect(self._seek_released)
+        seek_row.addWidget(self.time_label)
+        seek_row.addWidget(self.seek, 1)
+        seek_row.addWidget(self.duration_label)
+        bar.addLayout(seek_row)
+
+        controls = QHBoxLayout()
+        self.title_label = QLabel("Nothing playing")
+        self.title_label.setObjectName("nowPlayingTitle")
+        self.artist_label = QLabel("")
+        self.artist_label.setObjectName("nowPlayingArtist")
+        titles = QVBoxLayout()
+        titles.addWidget(self.title_label)
+        titles.addWidget(self.artist_label)
+        controls.addLayout(titles, 1)
+
+        style = self.style()
+        self.shuffle_button = QPushButton("Shuffle")
+        self.shuffle_button.setCheckable(True)
+        self.shuffle_button.toggled.connect(self._shuffle_toggled)
+        controls.addWidget(self.shuffle_button)
+
+        self.prev_button = QPushButton(style.standardIcon(QStyle.SP_MediaSkipBackward), "")
+        self.play_button = QPushButton(style.standardIcon(QStyle.SP_MediaPlay), "")
+        self.play_button.setObjectName("accentButton")
+        self.next_button = QPushButton(style.standardIcon(QStyle.SP_MediaSkipForward), "")
+        self.prev_button.clicked.connect(self.previous_track)
+        self.play_button.clicked.connect(self.play_pause)
+        self.next_button.clicked.connect(self.next_track)
+        for b in (self.prev_button, self.play_button, self.next_button):
+            b.setFixedSize(40, 34)
+            controls.addWidget(b)
+
+        self.repeat_button = QPushButton("Repeat: Off")
+        self.repeat_button.clicked.connect(self._cycle_repeat)
+        controls.addWidget(self.repeat_button)
+
+        controls.addSpacing(16)
+        controls.addWidget(QLabel("Volume"))
+        self.volume = QSlider(Qt.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setFixedWidth(120)
+        self.volume.valueChanged.connect(self._volume_changed)
+        controls.addWidget(self.volume)
+        bar.addLayout(controls)
+        return bar
+
+    def _build_tray(self):
+        self.tray = QSystemTrayIcon(self)
+        self.tray.setIcon(self.app.windowIcon())
+        self.tray.setToolTip(APP_NAME)
+        menu = QMenu()
+        menu.addAction("Show/Hide", self.toggle_visible)
+        menu.addSeparator()
+        menu.addAction("Play/Pause", self.play_pause)
+        menu.addAction("Next", self.next_track)
+        menu.addAction("Previous", self.previous_track)
+        menu.addSeparator()
+        menu.addAction("Quit", self.quit_app)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: (
+                self.toggle_visible()
+                if reason == QSystemTrayIcon.ActivationReason.Trigger
+                else None
+            )
+        )
+        self.tray.show()
+
+    # ------------------------------------------------------------------ events
+
+    def _wire_events(self):
+        self._bridge = _Bridge()
+        self._bridge.player_event.connect(self._on_player_event)
+        self._bridge.mpris_action.connect(self._on_mpris_action)
+        self.player.on_event = lambda name, value: self._bridge.player_event.emit(name, value)
+        self.mpris.callbacks = {
+            "play": lambda: self._bridge.mpris_action.emit("play", None),
+            "pause": lambda: self._bridge.mpris_action.emit("pause", None),
+            "play_pause": lambda: self._bridge.mpris_action.emit("play_pause", None),
+            "next": lambda: self._bridge.mpris_action.emit("next", None),
+            "previous": lambda: self._bridge.mpris_action.emit("previous", None),
+            "stop": lambda: self._bridge.mpris_action.emit("stop", None),
+            "quit": lambda: self._bridge.mpris_action.emit("quit", None),
+            "raise_": lambda: self._bridge.mpris_action.emit("raise", None),
+            "seek": lambda us: self._bridge.mpris_action.emit("seek", us),
+            "set_position": lambda us: self._bridge.mpris_action.emit("seek", us),
+            "open_uri": lambda uri: self._bridge.mpris_action.emit("open_uri", uri),
+            "set_volume": lambda v: self._bridge.mpris_action.emit("volume", v),
+            "set_shuffle": lambda s: self._bridge.mpris_action.emit("shuffle", s),
+            "get_position": lambda: int(self.player.position * 1_000_000),
+        }
+
+    def _on_player_event(self, name, value):
+        if name == "position" and not self._seeking:
+            duration = max(self.player.duration, 1.0)
+            self.seek.blockSignals(True)
+            self.seek.setValue(int(float(value) / duration * 1000))
+            self.seek.blockSignals(False)
+            self.time_label.setText(format_duration(float(value)))
+        elif name == "duration":
+            self.duration_label.setText(format_duration(float(value)))
+        elif name == "state":
+            self._on_state_changed(str(value))
+        elif name == "error":
+            self.statusBar().showMessage(f"Playback error: {value}", 8000)
+
+    def _on_state_changed(self, state):
+        playing = state == "playing"
+        self.play_button.setIcon(
+            self.style().standardIcon(QStyle.SP_MediaPause if playing else QStyle.SP_MediaPlay)
+        )
+        status = {"playing": "Playing", "paused": "Paused"}.get(state, "Stopped")
+        self.mpris.update_playback_status(status)
+        if state == "ended":
+            self.next_track(automatic=True)
+
+    def _on_mpris_action(self, action, value):
+        if action == "play_pause":
+            self.play_pause()
+        elif action == "play":
+            self.play_pause(force_play=True)
+        elif action == "pause":
+            if self._current and not self.player.paused:
+                self.play_pause()
+        elif action == "next":
+            self.next_track()
+        elif action == "previous":
+            self.previous_track()
+        elif action == "stop":
+            self.player.stop()
+        elif action == "quit":
+            self.quit_app()
+        elif action == "raise":
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+        elif action == "seek":
+            self._seek_to(float(value) / 1_000_000)
+        elif action == "volume":
+            self.volume.setValue(round(float(value) * 100))
+        elif action == "shuffle":
+            self.shuffle_button.setChecked(bool(value))
+        elif action == "open_uri":
+            from urllib.parse import unquote, urlparse
+
+            path = unquote(urlparse(str(value)).path)
+            if Path(path).is_file():
+                self.play_path(path)
+
+    # ------------------------------------------------------------------ library
+
+    def refresh_library(self):
+        tracks = self.library.tracks(self.search.text().strip())
+        self.model.set_tracks(tracks)
+        total = format_duration(sum(t.duration for t in tracks))
+        self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
+
+    def add_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
+        if folder:
+            self._start_scan([folder])
+
+    def rescan(self):
+        sources = self.library.sources()
+        if sources:
+            self._start_scan(sources)
+        else:
+            self.add_folder()
+
+    def _start_scan(self, roots):
+        if self._scan_worker and self._scan_worker.isRunning():
+            self.statusBar().showMessage("A scan is already running.", 5000)
+            return
+        self._scan_worker = ScanWorker(self.library, roots, self)
+        self._scan_worker.progressed.connect(
+            lambda done, total, path: self.statusBar().showMessage(
+                f"Scanning {done}/{total}: {Path(path).name}"
+            )
+        )
+        self._scan_worker.finished_scan.connect(self._scan_finished)
+        self._scan_worker.start()
+
+    def _scan_finished(self, added, updated):
+        self.refresh_library()
+        self.statusBar().showMessage(f"Scan complete: {added} added, {updated} updated.", 8000)
+
+    # ------------------------------------------------------------------ playback
+
+    def _row_activated(self, index):
+        track = self.model.track_at(index.row())
+        if track:
+            self.play_track(track, queue=self.model.tracks)
+
+    def play_track(self, track, queue=None):
+        if queue is not None:
+            self._queue = list(queue)
+        elif track not in self._queue:
+            self._queue = self.model.tracks
+        self._current = track
+        try:
+            self.player.play(track.path)
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not play {track.path}:\n{exc}")
+            return
+        self.title_label.setText(track.title)
+        self.artist_label.setText(" · ".join(x for x in (track.artist, track.album) if x))
+        self.setWindowTitle(f"{track.title} — {APP_NAME}")
+        self.tray.setToolTip(f"{track.title} — {track.artist}")
+        self.duration_label.setText(format_duration(track.duration))
+        self.mpris.update_metadata(track.id, track, track.path)
+        index = self._queue_index()
+        if index is not None:
+            self.table.selectRow(index)
+
+    def play_path(self, path):
+        try:
+            tags = read_tags(path)
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, f"Could not read {path}:\n{exc}")
+            return
+        track = Track(id=0, path=path, **tags.editable(), duration=tags.duration)
+        self.play_track(track, queue=[track])
+
+    def _queue_index(self):
+        if self._current is None:
+            return None
+        for i, track in enumerate(self._queue):
+            if track.path == self._current.path:
+                return i
+        return None
+
+    def play_pause(self, force_play=False):
+        if self._current is None:
+            if self.model.tracks:
+                self.play_track(self.model.tracks[0], queue=self.model.tracks)
+            return
+        if force_play:
+            self.player.pause(False)
+        else:
+            self.player.toggle_pause()
+
+    def next_track(self, automatic=False):
+        if not self._queue or self._current is None:
+            return
+        if automatic and self._repeat == "One":
+            self.player.seek(0)
+            self.player.pause(False)
+            return
+        if self._shuffle:
+            candidates = [t for t in self._queue if t.path != self._current.path]
+            if candidates:
+                self.play_track(random.choice(candidates))
+            return
+        index = self._queue_index()
+        if index is None:
+            return
+        if index + 1 < len(self._queue):
+            self.play_track(self._queue[index + 1])
+        elif self._repeat == "All" or not automatic:
+            self.play_track(self._queue[0])
+        else:
+            self.player.stop()
+            self.mpris.update_playback_status("Stopped")
+
+    def previous_track(self):
+        if self._current is None:
+            return
+        if self.player.position > 3.0:
+            self._seek_to(0)
+            return
+        index = self._queue_index()
+        if index is None or not self._queue:
+            return
+        self.play_track(self._queue[max(0, index - 1)])
+
+    def _seek_released(self):
+        self._seeking = False
+        duration = self.player.duration
+        if duration > 0:
+            self._seek_to(self.seek.value() / 1000 * duration)
+
+    def _seek_to(self, seconds):
+        self.player.seek(seconds)
+        self.time_label.setText(format_duration(seconds))
+        self.mpris.emit_seeked(int(seconds * 1_000_000))
+
+    def _volume_changed(self, value):
+        self.player.set_volume(value)
+        self.mpris.update_volume(value / 100.0)
+        self.settings.setValue("volume", value)
+
+    def _shuffle_toggled(self, checked):
+        self._shuffle = checked
+        self.mpris.update_shuffle(checked)
+
+    def _cycle_repeat(self):
+        order = ["None", "All", "One"]
+        self._repeat = order[(order.index(self._repeat) + 1) % len(order)]
+        self.repeat_button.setText(f"Repeat: {self._repeat}")
+        self.mpris.update_loop_status(
+            {"None": "None", "All": "Playlist", "One": "Track"}[self._repeat]
+        )
+
+    # ------------------------------------------------------------------ dialogs
+
+    def show_equalizer(self):
+        if not hasattr(self, "_eq_dialog"):
+            self._eq_dialog = EqualizerDialog(self)
+            self._eq_dialog.changed.connect(self._eq_changed)
+            self._eq_dialog.set_state(
+                self.settings.value("eq/enabled", True, type=bool),
+                float(self.settings.value("eq/preamp", 0.0)),
+                [float(g) for g in self.settings.value("eq/gains", [0.0] * 10)],
+            )
+        self._eq_dialog.show()
+        self._eq_dialog.raise_()
+
+    def _eq_changed(self, enabled, preamp, gains):
+        self.settings.setValue("eq/enabled", enabled)
+        self.settings.setValue("eq/preamp", preamp)
+        self.settings.setValue("eq/gains", gains)
+        if enabled:
+            self.player.set_equalizer(preamp, gains)
+        else:
+            self.player.set_equalizer(0.0, [0.0] * 10)
+
+    def _table_menu(self, pos):
+        index = self.table.indexAt(pos)
+        track = self.model.track_at(index.row()) if index.isValid() else None
+        if track is None:
+            return
+        menu = QMenu(self)
+        menu.addAction("Play", lambda: self.play_track(track, queue=self.model.tracks))
+        menu.addAction("Edit Tags…", lambda: self.edit_tags(track))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def edit_tags(self, track):
+        dialog = TagEditorDialog(track, self)
+        if not dialog.exec():
+            return
+        tags = dialog.tags()
+        try:
+            write_tags(track.path, tags)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                APP_NAME,
+                f"Could not save tags. The original file was left untouched.\n\n{exc}",
+            )
+            return
+        self.library.update_tags(track.id, tags)
+        self.refresh_library()
+        self.statusBar().showMessage(f"Tags saved: {Path(track.path).name}", 5000)
+
+    # ------------------------------------------------------------------ settings & lifecycle
+
+    def _theme_changed(self, name):
+        apply_theme(self.app, name)
+        self.settings.setValue("theme", name)
+
+    def _restore_settings(self):
+        self.theme_combo.blockSignals(True)
+        self.theme_combo.setCurrentText(self.settings.value("theme", "System"))
+        self.theme_combo.blockSignals(False)
+        self.volume.setValue(int(self.settings.value("volume", 80)))
+        geometry = self.settings.value("geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        self._eq_changed(
+            self.settings.value("eq/enabled", True, type=bool),
+            float(self.settings.value("eq/preamp", 0.0)),
+            [float(g) for g in self.settings.value("eq/gains", [0.0] * 10)],
+        )
+
+    def toggle_visible(self):
+        if self.isVisible() and not self.isMinimized():
+            self.hide()
+        else:
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+
+    def closeEvent(self, event):
+        if not self._really_quit and self.tray.isVisible():
+            self.hide()
+            self.tray.showMessage(
+                APP_NAME,
+                "Refrain is still running. Use the tray icon to restore or quit.",
+                QSystemTrayIcon.Information,
+                3000,
+            )
+            event.ignore()
+            return
+        self.settings.setValue("geometry", self.saveGeometry())
+        super().closeEvent(event)
+
+    def quit_app(self):
+        self._really_quit = True
+        self.settings.setValue("geometry", self.saveGeometry())
+        self.tray.hide()
+        self.player.close()
+        self.mpris.stop()
+        self.library.close()
+        self.app.quit()

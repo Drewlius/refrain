@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Refrain
+GenericName=Music Player
+Comment=Local-first music library and player
+Exec=refrain %U
+Icon=refrain
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+MimeType=audio/mpeg;audio/mp4;audio/flac;audio/ogg;audio/opus;audio/x-wav;
+Keywords=music;player;library;equalizer;
+StartupWMClass=refrain
