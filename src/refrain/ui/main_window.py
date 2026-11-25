@@ -353,11 +353,11 @@ class MainWindow(QMainWindow):
         self.prev_button.clicked.connect(self.previous_track)
         self.play_button.clicked.connect(self.play_pause)
         self.next_button.clicked.connect(self.next_track)
+        self.play_button.setFixedSize(46, 46)
         for b in (self.prev_button, self.next_button):
             b.setFixedSize(38, 38)
+        for b in (self.prev_button, self.play_button, self.next_button):
             controls.addWidget(b)
-        self.play_button.setFixedSize(46, 46)
-        controls.addWidget(self.play_button)
 
         self.repeat_button = QPushButton("Repeat: Off")
         self.repeat_button.clicked.connect(self._cycle_repeat)
