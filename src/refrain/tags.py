@@ -117,6 +117,38 @@ def read_tags(path):
     return tags
 
 
+def read_cover(path):
+    """Return embedded cover-art bytes, or None. Read-only."""
+    import base64
+
+    try:
+        audio = mutagen.File(str(path))
+    except Exception:
+        return None
+    if audio is None:
+        return None
+    try:
+        if isinstance(audio, MP4):
+            covers = (audio.tags or {}).get("covr")
+            return bytes(covers[0]) if covers else None
+        if isinstance(audio, FLAC):
+            return audio.pictures[0].data if audio.pictures else None
+        if isinstance(audio, (OggVorbis, OggOpus)):
+            blocks = (audio.tags or {}).get("metadata_block_picture")
+            if blocks:
+                from mutagen.flac import Picture
+
+                return Picture(base64.b64decode(blocks[0])).data
+            return None
+        # MP3 / WAV: first APIC frame
+        for frame in (audio.tags or {}).values():
+            if getattr(frame, "FrameID", "") == "APIC":
+                return frame.data
+    except Exception:
+        return None
+    return None
+
+
 def _write_mp4(audio, tags):
     t = audio.tags
     t["\xa9nam"] = [tags.title]

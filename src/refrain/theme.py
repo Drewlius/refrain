@@ -62,6 +62,35 @@ QPushButton:hover {{ background: {border}; }}
 QPushButton:pressed {{ background: {accent}; color: {accent_text}; }}
 QPushButton#accentButton {{ background: {accent}; color: {accent_text}; border: none; }}
 QPushButton#accentButton:hover {{ background: {accent}; }}
+QFrame#sideBar {{ background: {base}; border-right: 1px solid {border}; }}
+QLabel#appLogo {{ font-size: 22px; font-weight: 800; color: {accent}; padding: 4px 6px; }}
+QPushButton#navButton {{
+    text-align: left; padding: 10px 14px; border: none; border-radius: 8px;
+    background: transparent; font-size: 14px; font-weight: 600;
+}}
+QPushButton#navButton:hover {{ background: {alt}; }}
+QPushButton#navButton:checked {{ background: {accent}; color: {accent_text}; }}
+QPushButton#sideAction {{
+    text-align: left; padding: 8px 14px; border: none; border-radius: 6px;
+    background: transparent; color: {subtext};
+}}
+QPushButton#sideAction:hover {{ background: {alt}; color: {text}; }}
+QPushButton#playButton {{
+    background: {accent}; color: {accent_text}; border: none; border-radius: 23px;
+}}
+QPushButton#playButton:hover {{ background: {text}; }}
+QPushButton#transportButton {{ border: none; border-radius: 19px; background: transparent; }}
+QPushButton#transportButton:hover {{ background: {alt}; }}
+QListWidget#albumGrid {{ background: {window}; border: none; }}
+QListWidget#albumGrid::item {{
+    background: {base}; border-radius: 10px; padding: 8px; color: {text};
+}}
+QListWidget#albumGrid::item:hover {{ background: {alt}; }}
+QListWidget#albumGrid::item:selected {{ background: {alt}; color: {accent}; }}
+QListWidget#artistList {{ background: {base}; border: 1px solid {border}; border-radius: 8px; }}
+QListWidget#artistList::item {{ padding: 10px; }}
+QListWidget#artistList::item:hover {{ background: {alt}; }}
+QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
 QTableView {{
     background: {base}; alternate-background-color: {alt};
     border: 1px solid {border}; border-radius: 8px; gridline-color: transparent;

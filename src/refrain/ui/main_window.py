@@ -4,25 +4,28 @@ import logging
 import random
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, Qt, QThread, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QSize, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QComboBox,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QSlider,
+    QStackedWidget,
     QStyle,
     QSystemTrayIcon,
     QTableView,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +34,7 @@ from .. import APP_NAME
 from ..library import Track
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
+from .covers import cover_icon, cover_pixmap
 from .eq_dialog import EqualizerDialog
 from .tag_editor import TagEditorDialog
 
@@ -151,38 +155,68 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
 
     def _build_ui(self):
-        toolbar = QToolBar()
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        add_action = QAction("Add Folder…", self)
-        add_action.triggered.connect(self.add_folder)
-        rescan_action = QAction("Rescan", self)
-        rescan_action.triggered.connect(self.rescan)
-        eq_action = QAction("Equalizer", self)
-        eq_action.triggered.connect(self.show_equalizer)
-        toolbar.addAction(add_action)
-        toolbar.addAction(rescan_action)
-        toolbar.addAction(eq_action)
+        # ------------------------------------------------------------- sidebar
+        sidebar = QFrame()
+        sidebar.setObjectName("sideBar")
+        sidebar.setFixedWidth(220)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(14, 18, 14, 14)
+        side.setSpacing(4)
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        toolbar.addWidget(spacer)
-        toolbar.addWidget(QLabel("Theme:"))
+        logo = QLabel("♪  Refrain")
+        logo.setObjectName("appLogo")
+        side.addWidget(logo)
+        side.addSpacing(18)
+
+        self._nav_buttons = {}
+        self._nav_group = QButtonGroup(self)
+        self._nav_group.setExclusive(True)
+        for key, label in [("tracks", "All Music"), ("albums", "Albums"), ("artists", "Artists")]:
+            button = QPushButton(label)
+            button.setObjectName("navButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda checked, k=key: self.show_view(k))
+            self._nav_group.addButton(button)
+            self._nav_buttons[key] = button
+            side.addWidget(button)
+        self._nav_buttons["tracks"].setChecked(True)
+
+        side.addStretch(1)
+        for label, slot in [
+            ("Add Folder…", self.add_folder),
+            ("Rescan Library", self.rescan),
+            ("Equalizer", self.show_equalizer),
+        ]:
+            button = QPushButton(label)
+            button.setObjectName("sideAction")
+            button.clicked.connect(slot)
+            side.addWidget(button)
+        side.addSpacing(8)
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Theme"))
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(THEMES)
         self.theme_combo.currentTextChanged.connect(self._theme_changed)
-        toolbar.addWidget(self.theme_combo)
+        theme_row.addWidget(self.theme_combo, 1)
+        side.addLayout(theme_row)
+        root.addWidget(sidebar)
 
-        central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(12, 6, 12, 6)
+        # ------------------------------------------------------------- content
+        content = QVBoxLayout()
+        content.setContentsMargins(16, 12, 16, 0)
+        content.setSpacing(10)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search title, artist, album, genre…")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_library)
-        layout.addWidget(self.search)
+        content.addWidget(self.search)
 
         self.model = TracksModel(self)
         self.table = QTableView()
@@ -192,18 +226,85 @@ class MainWindow(QMainWindow):
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.verticalHeader().setDefaultSectionSize(32)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self._row_activated)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
-        layout.addWidget(self.table, 1)
 
-        layout.addLayout(self._build_player_bar())
+        self.albums_grid = QListWidget()
+        self.albums_grid.setObjectName("albumGrid")
+        self.albums_grid.setViewMode(QListWidget.IconMode)
+        self.albums_grid.setIconSize(QSize(150, 150))
+        self.albums_grid.setGridSize(QSize(186, 216))
+        self.albums_grid.setResizeMode(QListWidget.Adjust)
+        self.albums_grid.setMovement(QListWidget.Static)
+        self.albums_grid.setWordWrap(True)
+        self.albums_grid.setSpacing(6)
+        self.albums_grid.itemActivated.connect(self._album_activated)
+
+        self.artists_list = QListWidget()
+        self.artists_list.setObjectName("artistList")
+        self.artists_list.setIconSize(QSize(40, 40))
+        self.artists_list.itemActivated.connect(self._artist_activated)
+
+        self.views = QStackedWidget()
+        self.views.addWidget(self.table)
+        self.views.addWidget(self.albums_grid)
+        self.views.addWidget(self.artists_list)
+        content.addWidget(self.views, 1)
+
+        content.addLayout(self._build_player_bar())
+        root.addLayout(content, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Add a folder to get started.")
 
+    def show_view(self, key):
+        self._nav_buttons[key].setChecked(True)
+        self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2}[key])
+        if key == "albums":
+            self._refresh_albums()
+        elif key == "artists":
+            self._refresh_artists()
+
+    def _refresh_albums(self):
+        self.albums_grid.clear()
+        albums = {}
+        for track in self.model.tracks:
+            key = (track.album or "Unknown Album", track.album_artist or track.artist)
+            albums.setdefault(key, track)
+        for (album, artist), track in sorted(albums.items(), key=lambda kv: kv[0][0].lower()):
+            item = QListWidgetItem(f"{album}\n{artist or 'Unknown Artist'}")
+            item.setIcon(cover_icon(track.path, album, 150))
+            item.setData(Qt.UserRole, album)
+            item.setTextAlignment(Qt.AlignHCenter)
+            item.setToolTip(track.path)
+            self.albums_grid.addItem(item)
+
+    def _refresh_artists(self):
+        self.artists_list.clear()
+        counts = {}
+        for track in self.model.tracks:
+            name = track.artist or "Unknown Artist"
+            counts[name] = counts.get(name, 0) + 1
+        for artist, count in sorted(counts.items(), key=lambda kv: kv[0].lower()):
+            item = QListWidgetItem(f"{artist}    ({count} tracks)")
+            item.setData(Qt.UserRole, artist)
+            self.artists_list.addItem(item)
+
+    def _album_activated(self, item):
+        self.search.setText(item.data(Qt.UserRole))
+        self.show_view("tracks")
+
+    def _artist_activated(self, item):
+        self.search.setText(item.data(Qt.UserRole))
+        self.show_view("tracks")
+
     def _build_player_bar(self):
         bar = QVBoxLayout()
+        bar.setContentsMargins(0, 4, 0, 8)
 
         seek_row = QHBoxLayout()
         self.time_label = QLabel("0:00")
@@ -218,6 +319,13 @@ class MainWindow(QMainWindow):
         bar.addLayout(seek_row)
 
         controls = QHBoxLayout()
+        self.cover_label = QLabel()
+        self.cover_label.setFixedSize(56, 56)
+        self.cover_label.setObjectName("nowPlayingCover")
+        self.cover_label.setScaledContents(True)
+        controls.addWidget(self.cover_label)
+        controls.addSpacing(6)
+
         self.title_label = QLabel("Nothing playing")
         self.title_label.setObjectName("nowPlayingTitle")
         self.artist_label = QLabel("")
@@ -225,7 +333,8 @@ class MainWindow(QMainWindow):
         titles = QVBoxLayout()
         titles.addWidget(self.title_label)
         titles.addWidget(self.artist_label)
-        controls.addLayout(titles, 1)
+        controls.addLayout(titles)
+        controls.addStretch(1)
 
         style = self.style()
         self.shuffle_button = QPushButton("Shuffle")
@@ -235,18 +344,23 @@ class MainWindow(QMainWindow):
 
         self.prev_button = QPushButton(style.standardIcon(QStyle.SP_MediaSkipBackward), "")
         self.play_button = QPushButton(style.standardIcon(QStyle.SP_MediaPlay), "")
-        self.play_button.setObjectName("accentButton")
+        self.play_button.setObjectName("playButton")
         self.next_button = QPushButton(style.standardIcon(QStyle.SP_MediaSkipForward), "")
+        self.prev_button.setObjectName("transportButton")
+        self.next_button.setObjectName("transportButton")
         self.prev_button.clicked.connect(self.previous_track)
         self.play_button.clicked.connect(self.play_pause)
         self.next_button.clicked.connect(self.next_track)
-        for b in (self.prev_button, self.play_button, self.next_button):
-            b.setFixedSize(40, 34)
+        for b in (self.prev_button, self.next_button):
+            b.setFixedSize(38, 38)
             controls.addWidget(b)
+        self.play_button.setFixedSize(46, 46)
+        controls.addWidget(self.play_button)
 
         self.repeat_button = QPushButton("Repeat: Off")
         self.repeat_button.clicked.connect(self._cycle_repeat)
         controls.addWidget(self.repeat_button)
+        controls.addStretch(1)
 
         controls.addSpacing(16)
         controls.addWidget(QLabel("Volume"))
@@ -368,6 +482,10 @@ class MainWindow(QMainWindow):
         self.model.set_tracks(tracks)
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
+        if self.views.currentIndex() == 1:
+            self._refresh_albums()
+        elif self.views.currentIndex() == 2:
+            self._refresh_artists()
 
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
@@ -418,6 +536,7 @@ class MainWindow(QMainWindow):
             return
         self.title_label.setText(track.title)
         self.artist_label.setText(" · ".join(x for x in (track.artist, track.album) if x))
+        self.cover_label.setPixmap(cover_pixmap(track.path, track.album or track.title, 56))
         self.setWindowTitle(f"{track.title} — {APP_NAME}")
         self.tray.setToolTip(f"{track.title} — {track.artist}")
         self.duration_label.setText(format_duration(track.duration))
