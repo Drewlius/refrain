@@ -4,7 +4,16 @@ import logging
 import random
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QSize, Qt, QThread, Signal
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QObject,
+    QSize,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -13,6 +22,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -32,10 +42,12 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME
 from ..library import Track
+from ..scrobbler import Scrobbler
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
 from .covers import cover_icon, cover_pixmap
 from .eq_dialog import EqualizerDialog
+from .settings_dialog import SettingsDialog
 from .tag_editor import TagEditorDialog
 
 log = logging.getLogger(__name__)
@@ -143,6 +155,11 @@ class MainWindow(QMainWindow):
         self._seeking = False
         self._scan_worker = None
         self._really_quit = False
+        self._view_playlist = None  # playlist id when viewing a playlist
+        self.scrobbler = Scrobbler(
+            token=self.settings.value("listenbrainz/token", ""),
+            enabled=self.settings.value("listenbrainz/enabled", True, type=bool),
+        )
 
         self.setWindowTitle(APP_NAME)
         self.resize(1100, 700)
@@ -151,6 +168,12 @@ class MainWindow(QMainWindow):
         self._wire_events()
         self._restore_settings()
         self.refresh_library()
+        self.refresh_playlists()
+        # Pick up playlists created externally (e.g. by the MCP server).
+        self._playlist_timer = QTimer(self)
+        self._playlist_timer.setInterval(5000)
+        self._playlist_timer.timeout.connect(self.refresh_playlists)
+        self._playlist_timer.start()
 
     # ------------------------------------------------------------------ UI
 
@@ -187,11 +210,38 @@ class MainWindow(QMainWindow):
             side.addWidget(button)
         self._nav_buttons["tracks"].setChecked(True)
 
+        side.addSpacing(16)
+        playlists_header = QHBoxLayout()
+        playlists_label = QLabel("Playlists")
+        playlists_label.setObjectName("sideSection")
+        playlists_header.addWidget(playlists_label)
+        new_playlist = QPushButton("+")
+        new_playlist.setObjectName("sideAction")
+        new_playlist.setFixedWidth(28)
+        new_playlist.setToolTip("New playlist")
+        new_playlist.clicked.connect(self.new_playlist)
+        playlists_header.addWidget(new_playlist)
+        side.addLayout(playlists_header)
+
+        self.playlists_list = QListWidget()
+        self.playlists_list.setObjectName("playlistsList")
+        self.playlists_list.setMaximumHeight(180)
+        self.playlists_list.itemActivated.connect(
+            lambda item: self.show_playlist(item.data(Qt.UserRole))
+        )
+        self.playlists_list.itemClicked.connect(
+            lambda item: self.show_playlist(item.data(Qt.UserRole))
+        )
+        self.playlists_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.playlists_list.customContextMenuRequested.connect(self._playlist_menu)
+        side.addWidget(self.playlists_list)
+
         side.addStretch(1)
         for label, slot in [
             ("Add Folder…", self.add_folder),
             ("Rescan Library", self.rescan),
             ("Equalizer", self.show_equalizer),
+            ("Settings", self.show_settings),
         ]:
             button = QPushButton(label)
             button.setObjectName("sideAction")
@@ -263,11 +313,78 @@ class MainWindow(QMainWindow):
 
     def show_view(self, key):
         self._nav_buttons[key].setChecked(True)
+        self._view_playlist = None
+        self.playlists_list.clearSelection()
         self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2}[key])
         if key == "albums":
             self._refresh_albums()
         elif key == "artists":
             self._refresh_artists()
+        self.refresh_library()
+
+    # ------------------------------------------------------------------ playlists
+
+    def refresh_playlists(self):
+        selected = self._view_playlist
+        self.playlists_list.clear()
+        for playlist in self.library.playlists():
+            item = QListWidgetItem(f"{playlist['name']}  ({playlist['count']})")
+            item.setData(Qt.UserRole, playlist["id"])
+            self.playlists_list.addItem(item)
+            if playlist["id"] == selected:
+                self.playlists_list.setCurrentItem(item)
+        if selected is not None and self.views.currentIndex() == 0:
+            self.refresh_library()
+
+    def new_playlist(self, name=None):
+        if name is None:
+            name, ok = QInputDialog.getText(self, "New Playlist", "Playlist name:")
+            if not ok or not name.strip():
+                return None
+        try:
+            playlist_id = self.library.create_playlist(name)
+        except Exception as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return None
+        self.refresh_playlists()
+        return playlist_id
+
+    def show_playlist(self, playlist_id):
+        self._view_playlist = playlist_id
+        self.views.setCurrentIndex(0)
+        for button in self._nav_buttons.values():
+            button.setChecked(False)
+        self.refresh_library()
+
+    def _playlist_menu(self, pos):
+        item = self.playlists_list.itemAt(pos)
+        menu = QMenu(self)
+        menu.addAction("New Playlist…", self.new_playlist)
+        if item is not None:
+            playlist_id = item.data(Qt.UserRole)
+            menu.addAction("Rename…", lambda: self._rename_playlist(playlist_id))
+            menu.addAction("Delete", lambda: self._delete_playlist(playlist_id))
+        menu.exec(self.playlists_list.viewport().mapToGlobal(pos))
+
+    def _rename_playlist(self, playlist_id):
+        name, ok = QInputDialog.getText(self, "Rename Playlist", "New name:")
+        if ok and name.strip():
+            self.library.rename_playlist(playlist_id, name.strip())
+            self.refresh_playlists()
+
+    def _delete_playlist(self, playlist_id):
+        self.library.delete_playlist(playlist_id)
+        if self._view_playlist == playlist_id:
+            self.show_view("tracks")
+        self.refresh_playlists()
+
+    def show_settings(self):
+        dialog = SettingsDialog(self.settings, self)
+        if dialog.exec():
+            self.scrobbler.configure(
+                self.settings.value("listenbrainz/token", ""),
+                self.settings.value("listenbrainz/enabled", True, type=bool),
+            )
 
     def _refresh_albums(self):
         self.albums_grid.clear()
@@ -403,6 +520,7 @@ class MainWindow(QMainWindow):
         self._bridge.player_event.connect(self._on_player_event)
         self._bridge.mpris_action.connect(self._on_mpris_action)
         self.player.on_event = lambda name, value: self._bridge.player_event.emit(name, value)
+        self.scrobbler.on_status = lambda msg: self._bridge.player_event.emit("status", msg)
         self.mpris.callbacks = {
             "play": lambda: self._bridge.mpris_action.emit("play", None),
             "pause": lambda: self._bridge.mpris_action.emit("pause", None),
@@ -433,6 +551,8 @@ class MainWindow(QMainWindow):
             self._on_state_changed(str(value))
         elif name == "error":
             self.statusBar().showMessage(f"Playback error: {value}", 8000)
+        elif name == "status":
+            self.statusBar().showMessage(str(value), 6000)
 
     def _on_state_changed(self, state):
         playing = state == "playing"
@@ -442,6 +562,7 @@ class MainWindow(QMainWindow):
         status = {"playing": "Playing", "paused": "Paused"}.get(state, "Stopped")
         self.mpris.update_playback_status(status)
         if state == "ended":
+            self.scrobbler.track_stopped()
             self.next_track(automatic=True)
 
     def _on_mpris_action(self, action, value):
@@ -457,6 +578,7 @@ class MainWindow(QMainWindow):
         elif action == "previous":
             self.previous_track()
         elif action == "stop":
+            self.scrobbler.track_stopped()
             self.player.stop()
         elif action == "quit":
             self.quit_app()
@@ -483,7 +605,17 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ library
 
     def refresh_library(self):
-        tracks = self.library.tracks(self.search.text().strip())
+        if self._view_playlist is not None:
+            tracks = self.library.playlist_tracks(self._view_playlist)
+            needle = self.search.text().strip().lower()
+            if needle:
+                tracks = [
+                    t
+                    for t in tracks
+                    if needle in f"{t.title} {t.artist} {t.album} {t.genre}".lower()
+                ]
+        else:
+            tracks = self.library.tracks(self.search.text().strip())
         self.model.set_tracks(tracks)
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
@@ -534,6 +666,7 @@ class MainWindow(QMainWindow):
         elif track not in self._queue:
             self._queue = self.model.tracks
         self._current = track
+        self.scrobbler.track_stopped()
         try:
             self.player.play(track.path)
         except Exception as exc:
@@ -545,6 +678,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{track.title} — {APP_NAME}")
         self.tray.setToolTip(f"{track.title} — {track.artist}")
         self.duration_label.setText(format_duration(track.duration))
+        self.scrobbler.track_started(track)
         self.mpris.update_metadata(track.id, track, track.path)
         index = self._queue_index()
         if index is not None:
@@ -677,7 +811,35 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction("Play", lambda: self.play_track(track, queue=self.model.tracks))
         menu.addAction("Edit Tags…", lambda: self.edit_tags(track))
+        add_menu = menu.addMenu("Add to Playlist")
+        for playlist in self.library.playlists():
+            add_menu.addAction(
+                playlist["name"],
+                lambda checked=False, pid=playlist["id"]: self._add_to_playlist(pid, [track.id]),
+            )
+        add_menu.addSeparator()
+        add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track))
+        if self._view_playlist is not None:
+            menu.addAction(
+                "Remove from This Playlist",
+                lambda: self._remove_from_playlist(self._view_playlist, [track.id]),
+            )
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _add_to_playlist(self, playlist_id, track_ids):
+        self.library.add_to_playlist(playlist_id, track_ids)
+        self.refresh_playlists()
+        self.statusBar().showMessage("Added to playlist.", 4000)
+
+    def _add_to_new_playlist(self, track):
+        playlist_id = self.new_playlist()
+        if playlist_id is not None:
+            self._add_to_playlist(playlist_id, [track.id])
+
+    def _remove_from_playlist(self, playlist_id, track_ids):
+        self.library.remove_from_playlist(playlist_id, track_ids)
+        self.refresh_playlists()
+        self.refresh_library()
 
     def edit_tags(self, track):
         dialog = TagEditorDialog(track, self)
@@ -737,6 +899,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self):
         self._really_quit = True
+        self.scrobbler.close()
         self.settings.setValue("geometry", self.saveGeometry())
         self.tray.hide()
         self.player.close()

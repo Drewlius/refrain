@@ -91,6 +91,11 @@ QListWidget#artistList {{ background: {base}; border: 1px solid {border}; border
 QListWidget#artistList::item {{ padding: 10px; }}
 QListWidget#artistList::item:hover {{ background: {alt}; }}
 QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
+QLabel#sideSection {{ color: {subtext}; font-weight: 700; padding: 4px 6px; }}
+QListWidget#playlistsList {{ background: transparent; border: none; }}
+QListWidget#playlistsList::item {{ padding: 6px 10px; border-radius: 6px; }}
+QListWidget#playlistsList::item:hover {{ background: {alt}; }}
+QListWidget#playlistsList::item:selected {{ background: {alt}; color: {accent}; }}
 QTableView {{
     background: {base}; alternate-background-color: {alt};
     border: 1px solid {border}; border-radius: 8px; gridline-color: transparent;

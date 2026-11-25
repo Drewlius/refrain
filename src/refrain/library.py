@@ -38,6 +38,18 @@ CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album);
 CREATE TABLE IF NOT EXISTS sources (
     path TEXT PRIMARY KEY
 );
+
+CREATE TABLE IF NOT EXISTS playlists (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS playlist_items (
+    playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    PRIMARY KEY (playlist_id, track_id)
+);
 """
 
 
@@ -108,6 +120,7 @@ class Library:
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
 
@@ -270,3 +283,64 @@ class Library:
                     track_id,
                 ),
             )
+
+    # ------------------------------------------------------------------ playlists
+
+    def create_playlist(self, name):
+        name = name.strip()
+        if not name:
+            raise ValueError("Playlist name cannot be empty")
+        with self._lock, self._conn:
+            cursor = self._conn.execute("INSERT INTO playlists(name) VALUES (?)", (name,))
+            return cursor.lastrowid
+
+    def rename_playlist(self, playlist_id, name):
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE playlists SET name = ? WHERE id = ?", (name, playlist_id))
+
+    def delete_playlist(self, playlist_id):
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+
+    def playlists(self):
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT p.id, p.name, COUNT(i.track_id) AS count
+                FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
+                GROUP BY p.id ORDER BY p.name COLLATE NOCASE
+                """
+            ).fetchall()
+        return [{"id": r["id"], "name": r["name"], "count": r["count"]} for r in rows]
+
+    def add_to_playlist(self, playlist_id, track_ids):
+        with self._lock, self._conn:
+            position = self._conn.execute(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id = ?",
+                (playlist_id,),
+            ).fetchone()[0]
+            for offset, track_id in enumerate(track_ids):
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO playlist_items(playlist_id, position, track_id) "
+                    "VALUES (?, ?, ?)",
+                    (playlist_id, position + offset, track_id),
+                )
+
+    def remove_from_playlist(self, playlist_id, track_ids):
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "DELETE FROM playlist_items WHERE playlist_id = ? AND track_id = ?",
+                [(playlist_id, t) for t in track_ids],
+            )
+
+    def playlist_tracks(self, playlist_id):
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.* FROM playlist_items i
+                JOIN tracks t ON t.id = i.track_id
+                WHERE i.playlist_id = ? ORDER BY i.position
+                """,
+                (playlist_id,),
+            ).fetchall()
+        return [Track.from_row(r) for r in rows]

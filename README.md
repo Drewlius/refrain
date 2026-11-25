@@ -19,8 +19,34 @@ A modern, local-first music library and player for Linux.
 - **Desktop integration:** MPRIS2 (`org.mpris.MediaPlayer2.refrain`) so the
   KDE/GNOME media module and media keys control playback, plus a system tray
   icon. Closing the window minimizes to the tray; quit from the tray menu.
-- **Theming:** follow the desktop session (light/dark) or pick Refrain Dark,
-  Refrain Light, Catppuccin Mocha, or Nord.
+- **Theming:** follow the desktop session (light/dark, updates live) or pick
+  Refrain Dark, Refrain Light, Catppuccin Mocha, or Nord.
+- **ListenBrainz scrobbling:** playing-now plus completed-listen submission
+  (half the track or 4 minutes, whichever first). Add your user token in
+  Settings; Verify Token checks it. Network runs off the UI thread.
+- **Playlists:** create/rename/delete in the sidebar, add tracks from the
+  track context menu, play them like any other view.
+- **MCP server (`refrain-mcp`):** lets an AI search your library, create
+  dynamic playlists, control playback, and (with espeak-ng installed) speak
+  DJ-style announcements. Tools: search_tracks, library_stats, list_playlists,
+  create_playlist, add_tracks_to_playlist, get_playlist, delete_playlist,
+  playback_control, play_file, announce.
+
+### MCP client config
+
+```json
+{
+  "mcp": {
+    "refrain": {
+      "type": "local",
+      "command": ["~/Projects/MusicProject/.venv/bin/refrain-mcp"]
+    }
+  }
+}
+```
+
+The app polls the database every few seconds, so playlists an AI creates
+appear in the sidebar on their own.
 
 ## Requirements
 
