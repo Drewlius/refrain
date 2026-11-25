@@ -47,6 +47,12 @@ def main():
     app.settings = QSettings(APP_NAME, APP_NAME)
     apply_theme(app, app.settings.value("theme", "System"))
 
+    def _follow_desktop_scheme(*_args):
+        if app.settings.value("theme", "System") == "System":
+            apply_theme(app, "System")
+
+    app.styleHints().colorSchemeChanged.connect(_follow_desktop_scheme)
+
     library = Library()
     player = Player()
     mpris = MprisService()

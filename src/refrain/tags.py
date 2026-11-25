@@ -150,6 +150,8 @@ def read_cover(path):
 
 
 def _write_mp4(audio, tags):
+    if audio.tags is None:
+        audio.add_tags()
     t = audio.tags
     t["\xa9nam"] = [tags.title]
     t["\xa9ART"] = [tags.artist]
@@ -238,7 +240,19 @@ def write_tags(path, tags):
                     f"Tag verification failed for {name!r}: wrote {expected!r}, read {actual!r}"
                 )
 
+        # Flush the edited copy to disk before the rename, then flush the
+        # directory entry, so a crash cannot lose or corrupt the file.
+        fd = os.open(tmp, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, path)
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
         if tmp.exists():
             tmp.unlink()

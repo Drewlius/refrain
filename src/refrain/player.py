@@ -8,7 +8,6 @@ headlessly and driven from any UI toolkit.
 
 import locale
 import logging
-from collections.abc import Callable
 
 # libmpv requires a C numeric locale (it uses strtod internally).
 locale.setlocale(locale.LC_NUMERIC, "C")
@@ -24,7 +23,6 @@ log = logging.getLogger(__name__)
 #   "position": seconds (float)
 #   "duration": seconds (float)
 #   "error": message (str)
-EventCallback = Callable[[str, object], None]
 
 
 class Player:

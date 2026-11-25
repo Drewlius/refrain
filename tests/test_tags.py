@@ -65,6 +65,20 @@ def test_untagged_file_falls_back_to_filename(tmp_path):
     assert tags.title == "My Song"
 
 
+@requires_ffmpeg
+def test_tagless_m4a_can_be_edited(tmp_path):
+    from mutagen.mp4 import MP4
+
+    from refrain.tags import apply_tags
+
+    path = make_audio(tmp_path / "bare.m4a")
+    audio = MP4(str(path))
+    audio.tags = None  # files with no tag atom report None
+    apply_tags(audio, NEW_TAGS)
+    assert audio.tags["\xa9nam"] == ["Test Title"]
+    assert audio.tags["\xa9ART"] == ["Test Artist"]
+
+
 def test_missing_file_raises(tmp_path):
     with pytest.raises(FileNotFoundError):
         write_tags(tmp_path / "nope.mp3", NEW_TAGS)

@@ -295,10 +295,12 @@ class MainWindow(QMainWindow):
             self.artists_list.addItem(item)
 
     def _album_activated(self, item):
-        self.search.setText(item.data(Qt.UserRole))
-        self.show_view("tracks")
+        self._filter_to_tracks(item)
 
     def _artist_activated(self, item):
+        self._filter_to_tracks(item)
+
+    def _filter_to_tracks(self, item):
         self.search.setText(item.data(Qt.UserRole))
         self.show_view("tracks")
 
@@ -410,7 +412,7 @@ class MainWindow(QMainWindow):
             "stop": lambda: self._bridge.mpris_action.emit("stop", None),
             "quit": lambda: self._bridge.mpris_action.emit("quit", None),
             "raise_": lambda: self._bridge.mpris_action.emit("raise", None),
-            "seek": lambda us: self._bridge.mpris_action.emit("seek", us),
+            "seek": lambda us: self._bridge.mpris_action.emit("seek_relative", us),
             "set_position": lambda us: self._bridge.mpris_action.emit("seek", us),
             "open_uri": lambda uri: self._bridge.mpris_action.emit("open_uri", uri),
             "set_volume": lambda v: self._bridge.mpris_action.emit("volume", v),
@@ -464,6 +466,9 @@ class MainWindow(QMainWindow):
             self.activateWindow()
         elif action == "seek":
             self._seek_to(float(value) / 1_000_000)
+        elif action == "seek_relative":
+            # MPRIS Seek is a relative offset; SetPosition is absolute.
+            self._seek_to(self.player.position + float(value) / 1_000_000)
         elif action == "volume":
             self.volume.setValue(round(float(value) * 100))
         elif action == "shuffle":
@@ -567,6 +572,10 @@ class MainWindow(QMainWindow):
             if self.model.tracks:
                 self.play_track(self.model.tracks[0], queue=self.model.tracks)
             return
+        if self.player.current_path is None:
+            # After Stop, Play must reload the file, not just unpause.
+            self.play_track(self._current)
+            return
         if force_play:
             self.player.pause(False)
         else:
@@ -636,15 +645,18 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ dialogs
 
+    def _eq_settings(self):
+        return (
+            self.settings.value("eq/enabled", True, type=bool),
+            float(self.settings.value("eq/preamp", 0.0)),
+            [float(g) for g in self.settings.value("eq/gains", [0.0] * 10)],
+        )
+
     def show_equalizer(self):
         if not hasattr(self, "_eq_dialog"):
             self._eq_dialog = EqualizerDialog(self)
             self._eq_dialog.changed.connect(self._eq_changed)
-            self._eq_dialog.set_state(
-                self.settings.value("eq/enabled", True, type=bool),
-                float(self.settings.value("eq/preamp", 0.0)),
-                [float(g) for g in self.settings.value("eq/gains", [0.0] * 10)],
-            )
+            self._eq_dialog.set_state(*self._eq_settings())
         self._eq_dialog.show()
         self._eq_dialog.raise_()
 
@@ -699,11 +711,7 @@ class MainWindow(QMainWindow):
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
-        self._eq_changed(
-            self.settings.value("eq/enabled", True, type=bool),
-            float(self.settings.value("eq/preamp", 0.0)),
-            [float(g) for g in self.settings.value("eq/gains", [0.0] * 10)],
-        )
+        self._eq_changed(*self._eq_settings())
 
     def toggle_visible(self):
         if self.isVisible() and not self.isMinimized():

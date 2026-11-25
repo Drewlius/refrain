@@ -27,15 +27,17 @@ class TagEditorDialog(QDialog):
 
         form = QFormLayout()
         self.fields = {}
-        for key, label in [
-            ("title", "Title"),
-            ("artist", "Artist"),
-            ("album", "Album"),
-            ("album_artist", "Album artist"),
-            ("genre", "Genre"),
-            ("year", "Year"),
-            ("track", "Track (e.g. 3/12)"),
-        ]:
+        labels = {
+            "title": "Title",
+            "artist": "Artist",
+            "album": "Album",
+            "album_artist": "Album artist",
+            "genre": "Genre",
+            "year": "Year",
+            "track": "Track (e.g. 3/12)",
+        }
+        for key in Tags.EDITABLE_FIELDS:
+            label = labels.get(key, key.replace("_", " ").title())
             edit = QLineEdit(getattr(track, key))
             form.addRow(label, edit)
             self.fields[key] = edit
