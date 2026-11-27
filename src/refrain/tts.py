@@ -234,17 +234,40 @@ def _apply_pitch(wav_path, semitones):
     os.replace(shifted, wav_path)
 
 
-def speak(text, engine=None):
-    """Synthesize and play *text* through PipeWire. Returns the engine used."""
+def synthesize_announcement(text, engine=None):
+    """Synthesize and return (engine, wav_path, duration_seconds)."""
+    import soundfile as sf
+
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         wav = tmp.name
     used = synthesize(text, wav, engine=engine)
     # Cloned voices should stay natural; pitch tweak is for Piper/espeak.
     if used != "reverb":
         _apply_pitch(wav, pitch_semitones())
+    audio, rate = sf.read(wav)
+    return used, wav, len(audio) / rate
+
+
+def play_wav(wav, volume=90):
+    """Play a WAV through PipeWire with no window and no user mpv config."""
     subprocess.Popen(
-        ["mpv", "--no-video", "--ao=pipewire", "--volume=90", wav],
+        [
+            "mpv",
+            "--no-config",
+            "--no-video",
+            "--force-window=no",
+            "--really-quiet",
+            "--ao=pipewire",
+            f"--volume={volume}",
+            wav,
+        ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+
+
+def speak(text, engine=None):
+    """Synthesize and play *text* through PipeWire. Returns the engine used."""
+    used, wav, _duration = synthesize_announcement(text, engine=engine)
+    play_wav(wav)
     return used

@@ -30,7 +30,13 @@ A modern, local-first music library and player for Linux.
   dynamic playlists, control playback, and (with espeak-ng installed) speak
   DJ-style announcements. Tools: search_tracks, library_stats, list_playlists,
   create_playlist, add_tracks_to_playlist, get_playlist, delete_playlist,
-  playback_control, play_file, announce.
+  playback_control, play_file, announce, playback_status, wait_for_track_end,
+  play_playlist, play_tracks.
+  play_playlist/play_tracks replace the app's queue via a local control
+  socket (MPRIS cannot do that). wait_for_track_end blocks until a song is
+  about to finish so DJ announcements land in the gap; announcements duck
+  the music and restore the volume afterwards, and play with no extra
+  window.
   Announcements use Reverb-TTS voice cloning when configured (Settings → DJ
   Voice): supply a 3–10 second reference clip and its transcript, pick a
   quality variant (int8 recommended), and every announcement speaks in that

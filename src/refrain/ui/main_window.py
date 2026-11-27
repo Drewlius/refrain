@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME
+from ..control import ControlServer
 from ..library import Track
 from ..scrobbler import Scrobbler
 from ..tags import read_tags, write_tags
@@ -169,6 +170,8 @@ class MainWindow(QMainWindow):
         self._restore_settings()
         self.refresh_library()
         self.refresh_playlists()
+        self._control = ControlServer(self)
+        self._control.command.connect(self._on_control_command)
         # Pick up playlists created externally (e.g. by the MCP server).
         self._playlist_timer = QTimer(self)
         self._playlist_timer.setInterval(5000)
@@ -601,6 +604,21 @@ class MainWindow(QMainWindow):
             path = unquote(urlparse(str(value)).path)
             if Path(path).is_file():
                 self.play_path(path)
+
+    def _on_control_command(self, command):
+        """Commands from the MCP server via the local control socket."""
+        action = command.get("action")
+        if action == "play_playlist":
+            playlist_id = command.get("playlist_id")
+            tracks = self.library.playlist_tracks(playlist_id)
+            if tracks:
+                self.show_playlist(playlist_id)
+                self.play_track(tracks[0], queue=tracks)
+        elif action == "play_tracks":
+            tracks = [self.library.get(tid) for tid in command.get("track_ids", [])]
+            tracks = [t for t in tracks if t is not None]
+            if tracks:
+                self.play_track(tracks[0], queue=tracks)
 
     # ------------------------------------------------------------------ library
 

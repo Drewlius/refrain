@@ -20,8 +20,12 @@ server = MCPServer(
     instructions=(
         "Control the Refrain music player. Search the local library, create and "
         "edit playlists (the app picks up changes automatically), and control "
-        "playback of the running app via MPRIS. Build dynamic playlists by "
-        "searching with different queries and collecting track IDs."
+        "playback of the running app. Start a playlist with play_playlist "
+        "(playback_control play only resumes the current queue). For DJ-style "
+        "announcements: call wait_for_track_end(lead_time_seconds=5), then "
+        "announce your snippet (music ducks automatically), and let the next "
+        "song start. playback_status tells you what is playing and how long "
+        "is left."
     ),
 )
 
@@ -48,10 +52,10 @@ def _track_dict(track):
     }
 
 
-def _mpris_call(method, *args):
+def _mpris_proxy():
     from gi.repository import Gio
 
-    proxy = Gio.DBusProxy.new_for_bus_sync(
+    return Gio.DBusProxy.new_for_bus_sync(
         Gio.BusType.SESSION,
         Gio.DBusProxyFlags.NONE,
         None,
@@ -60,7 +64,46 @@ def _mpris_call(method, *args):
         "org.mpris.MediaPlayer2.Player",
         None,
     )
+
+
+def _mpris_call(method, *args):
+    from gi.repository import Gio
+
+    proxy = _mpris_proxy()
     return proxy.call_sync(method, Gio.VariantTuple.new(*args) if args else None, 0, 5000, None)
+
+
+def _mpris_get(name):
+    from gi.repository import Gio
+
+    proxy = _mpris_proxy()
+    result = proxy.call_sync(
+        "org.freedesktop.DBus.Properties.Get",
+        Gio.VariantTuple.new(
+            Gio.Variant.new_string("org.mpris.MediaPlayer2.Player"), Gio.Variant.new_string(name)
+        ),
+        0,
+        5000,
+        None,
+    )
+    return result.get_child_value(0).get_variant().unpack()
+
+
+def _mpris_set(name, type_string, value):
+    from gi.repository import Gio
+
+    proxy = _mpris_proxy()
+    proxy.call_sync(
+        "org.freedesktop.DBus.Properties.Set",
+        Gio.VariantTuple.new(
+            Gio.Variant.new_string("org.mpris.MediaPlayer2.Player"),
+            Gio.Variant.new_string(name),
+            Gio.Variant(type_string, value),
+        ),
+        0,
+        5000,
+        None,
+    )
 
 
 # ---------------------------------------------------------------------- library
@@ -162,17 +205,117 @@ def play_file(path: str) -> str:
 
 
 @server.tool()
-def announce(text: str) -> str:
+def announce(text: str, duck: bool = True) -> str:
     """Speak a short message over the speakers (DJ-style interjection).
-    Uses Piper neural voices when available, espeak-ng as fallback.
-    Plays alongside the music."""
-    from .tts import speak
+    Uses the configured voice (Reverb clone, Piper fallback). The music
+    volume is ducked under the announcement and restored afterwards."""
+    import threading
+
+    from .tts import play_wav, synthesize_announcement
 
     try:
-        engine = speak(text)
+        engine, wav, duration = synthesize_announcement(text)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
-    return json.dumps({"announced": text, "engine": engine})
+
+    original_volume = None
+    if duck:
+        try:
+            original_volume = _mpris_get("Volume")
+            _mpris_set("Volume", "d", min(original_volume, 0.25))
+        except Exception:
+            original_volume = None
+    play_wav(wav)
+
+    if original_volume is not None:
+
+        def restore():
+            try:
+                _mpris_set("Volume", "d", original_volume)
+            except Exception as exc:
+                log.warning("Could not restore volume: %s", exc)
+
+        threading.Timer(duration + 0.5, restore).start()
+    return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
+
+
+@server.tool()
+def playback_status() -> str:
+    """Current track, playback state, position and remaining seconds.
+    Use this to judge when to make an announcement."""
+    try:
+        metadata = _mpris_get("Metadata")
+        position = _mpris_get("Position") / 1_000_000
+        status = _mpris_get("PlaybackStatus")
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    duration = metadata.get("mpris:length", 0) / 1_000_000
+    return json.dumps(
+        {
+            "status": status,
+            "title": metadata.get("xesam:title", ""),
+            "artist": ", ".join(metadata.get("xesam:artist", [])),
+            "album": metadata.get("xesam:album", ""),
+            "position_s": position,
+            "duration_s": duration,
+            "remaining_s": max(0.0, duration - position),
+        }
+    )
+
+
+@server.tool()
+def wait_for_track_end(timeout_seconds: int = 600, lead_time_seconds: float = 3.0) -> str:
+    """Block until the current track is about to end (remaining <= lead_time),
+    then return playback_status. Ideal before a DJ announcement: call this,
+    then announce, so the snippet lands in the gap between songs.
+    Returns early if the track changes or playback stops."""
+    import time
+
+    deadline = time.monotonic() + min(timeout_seconds, 3600)
+    while time.monotonic() < deadline:
+        try:
+            metadata = _mpris_get("Metadata")
+            position = _mpris_get("Position") / 1_000_000
+            status = _mpris_get("PlaybackStatus")
+        except Exception as exc:
+            return json.dumps({"error": str(exc)})
+        duration = metadata.get("mpris:length", 0) / 1_000_000
+        remaining = duration - position
+        if status != "Playing" or remaining <= lead_time_seconds:
+            return playback_status()
+        time.sleep(min(0.5, max(0.1, remaining - lead_time_seconds)))
+    return json.dumps({"timeout": True})
+
+
+@server.tool()
+def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
+    """Start playing a playlist in the running app, replacing the queue.
+    This (not playback_control play) is how you start a playlist you built."""
+    from .control import send_command
+
+    try:
+        send_command({"action": "play_playlist", "playlist_id": playlist_id})
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    if shuffle:
+        try:
+            _mpris_set("Shuffle", "b", True)
+        except Exception as exc:
+            log.warning("Could not enable shuffle: %s", exc)
+    return json.dumps({"playing_playlist": playlist_id})
+
+
+@server.tool()
+def play_tracks(track_ids: list[int]) -> str:
+    """Play an arbitrary ordered list of track IDs as the queue, without
+    needing to create a playlist first."""
+    from .control import send_command
+
+    try:
+        send_command({"action": "play_tracks", "track_ids": track_ids})
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    return json.dumps({"queued": len(track_ids)})
 
 
 def main():
