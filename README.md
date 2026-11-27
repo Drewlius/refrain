@@ -31,11 +31,16 @@ A modern, local-first music library and player for Linux.
   DJ-style announcements. Tools: search_tracks, library_stats, list_playlists,
   create_playlist, add_tracks_to_playlist, get_playlist, delete_playlist,
   playback_control, play_file, announce.
-  Announcements use Piper neural TTS (offline, natural-sounding) with the
-  en_US-ryan-high male voice in ~/.local/share/refrain/voices; espeak-ng is
-  only a fallback. Drop other Piper voices into the same directory and set
-  REFRAIN_VOICE=<name> to override. REFRAIN_PITCH_SEMITONES adjusts the pitch
-  (default -2 for a deeper DJ voice; 0 disables the shift).
+  Announcements use Reverb-TTS voice cloning when configured (Settings → DJ
+  Voice): supply a 3–10 second reference clip and its transcript, pick a
+  quality variant (int8 recommended), and every announcement speaks in that
+  voice. Piper (en_US-ryan-high male voice in ~/.local/share/refrain/voices)
+  is the default for new installs and the automatic fallback; espeak-ng is
+  the last resort. REFRAIN_VOICE=<name> picks another Piper voice and
+  REFRAIN_PITCH_SEMITONES tweaks its pitch (default -2, 0 disables).
+  License note: Reverb's code is Apache 2.0, its weights are CC BY-NC 4.0
+  (non-commercial, attribution: Software Mansion AI Labs). Publishing this
+  app, including on GitHub, is fine; commercial use of the weights is not.
 
 ### MCP client config
 

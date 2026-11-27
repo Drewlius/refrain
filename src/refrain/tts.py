@@ -1,7 +1,13 @@
 """Text-to-speech for DJ announcements.
 
-Prefers Piper (local neural voices, offline) and falls back to espeak-ng.
-The Piper voice is loaded once and reused.
+Engines, in preference order when set to "auto":
+  1. Reverb-TTS (zero-shot voice cloning from a user-supplied reference clip)
+  2. Piper (local neural voices, lightweight)
+  3. espeak-ng (last resort)
+
+Configuration lives in QSettings so both the GUI and the MCP server (separate
+processes) see the same settings. Reverb code is Apache 2.0; its weights are
+CC BY-NC 4.0 (non-commercial use with attribution).
 """
 
 import logging
@@ -16,9 +22,40 @@ log = logging.getLogger(__name__)
 VOICES_DIR = (
     Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "refrain" / "voices"
 )
-# Preferred voices, in order; the first one present on disk wins.
+# Preferred Piper voices, in order; the first one present on disk wins.
 # Set REFRAIN_VOICE to a voice name to override.
 VOICE_PREFERENCE = ["en_US-ryan-high", "en_US-joe-medium", "en_US-lessac-high"]
+
+
+def _settings():
+    from PySide6.QtCore import QSettings
+
+    return QSettings("Refrain", "Refrain")
+
+
+# ---------------------------------------------------------------------- config
+
+
+def engine_choice():
+    return _settings().value("tts/engine", "auto")
+
+
+def reverb_config():
+    s = _settings()
+    return {
+        "reference": s.value("tts/reverb/reference", ""),
+        "transcript": s.value("tts/reverb/transcript", ""),
+        "language": s.value("tts/reverb/language", "en"),
+        "variant": s.value("tts/reverb/variant", "int8"),
+    }
+
+
+def reverb_configured():
+    config = reverb_config()
+    return bool(config["reference"] and config["transcript"].strip())
+
+
+# ---------------------------------------------------------------------- piper
 
 
 def _voice_name():
@@ -31,44 +68,99 @@ def _voice_name():
     return VOICE_PREFERENCE[0]
 
 
-_voice = None
-_voice_error = None
+_piper_voice = None
+_piper_error = None
 
 
 def piper_available():
     return (VOICES_DIR / f"{_voice_name()}.onnx").is_file()
 
 
-def _load_voice():
-    global _voice, _voice_error
-    if _voice is not None or _voice_error is not None:
-        return _voice
+def _load_piper():
+    global _piper_voice, _piper_error
+    if _piper_voice is not None or _piper_error is not None:
+        return _piper_voice
     try:
         from piper import PiperVoice
 
-        _voice = PiperVoice.load(str(VOICES_DIR / f"{_voice_name()}.onnx"))
+        _piper_voice = PiperVoice.load(str(VOICES_DIR / f"{_voice_name()}.onnx"))
     except Exception as exc:
         log.warning("Piper voice failed to load: %s", exc)
-        _voice_error = exc
-    return _voice
+        _piper_error = exc
+    return _piper_voice
 
 
-def synthesize(text, wav_path):
-    """Synthesize *text* into *wav_path*. Returns the engine used."""
+def _piper_synthesize(text, wav_path):
+    voice = _load_piper()
+    if voice is None:
+        raise RuntimeError(f"Piper unavailable: {_piper_error}")
+    import wave
+
+    with wave.open(wav_path, "wb") as wav_file:
+        voice.synthesize_wav(text, wav_file)
+
+
+# ---------------------------------------------------------------------- reverb
+
+_reverb_tts = None
+_reverb_voice = None
+_reverb_voice_key = None
+
+
+def _load_reverb():
+    global _reverb_tts
+    if _reverb_tts is None:
+        from reverb_tts import TTS
+
+        variant = reverb_config()["variant"]
+        log.info("Loading Reverb-TTS weights (%s)", variant)
+        _reverb_tts = TTS.from_pretrained(variant=variant)
+    return _reverb_tts
+
+
+def _reverb_cloned_voice(tts):
+    global _reverb_voice, _reverb_voice_key
+    config = reverb_config()
+    key = (config["reference"], config["transcript"], config["language"])
+    if _reverb_voice is None or _reverb_voice_key != key:
+        _reverb_voice = tts.voice(config["reference"], config["transcript"], config["language"])
+        _reverb_voice_key = key
+    return _reverb_voice
+
+
+def _reverb_synthesize(text, wav_path):
+    import soundfile as sf
+
+    tts = _load_reverb()
+    voice = _reverb_cloned_voice(tts)
+    audio = tts.generate(text, voice, reverb_config()["language"])
+    sf.write(wav_path, audio, tts.sample_rate)
+
+
+# ---------------------------------------------------------------------- synthesis
+
+
+def synthesize(text, wav_path, engine=None):
+    """Synthesize *text* into *wav_path*. Returns the engine actually used."""
     text = text[:500]
-    if piper_available():
-        voice = _load_voice()
-        if voice is not None:
-            import wave
-
-            with wave.open(wav_path, "wb") as wav_file:
-                voice.synthesize_wav(text, wav_file)
-            return "piper"
-    engine = shutil.which("espeak-ng") or shutil.which("espeak")
-    if engine:
-        subprocess.run([engine, "-w", wav_path, text], check=True)
+    engine = engine or engine_choice()
+    if engine == "auto":
+        engine = "reverb" if reverb_configured() else "piper"
+    if engine == "reverb":
+        try:
+            _reverb_synthesize(text, wav_path)
+            return "reverb"
+        except Exception as exc:
+            log.warning("Reverb synthesis failed, falling back to Piper: %s", exc)
+            engine = "piper"
+    if engine == "piper" and piper_available():
+        _piper_synthesize(text, wav_path)
+        return "piper"
+    espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+    if espeak:
+        subprocess.run([espeak, "-w", wav_path, text], check=True)
         return "espeak"
-    raise RuntimeError("No TTS engine available. Install piper-tts and a voice, or espeak-ng.")
+    raise RuntimeError("No TTS engine available. Configure Reverb or install Piper/espeak-ng.")
 
 
 def pitch_semitones():
@@ -107,15 +199,17 @@ def _apply_pitch(wav_path, semitones):
     os.replace(shifted, wav_path)
 
 
-def speak(text):
+def speak(text, engine=None):
     """Synthesize and play *text* through PipeWire. Returns the engine used."""
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         wav = tmp.name
-    engine = synthesize(text, wav)
-    _apply_pitch(wav, pitch_semitones())
+    used = synthesize(text, wav, engine=engine)
+    # Cloned voices should stay natural; pitch tweak is for Piper/espeak.
+    if used != "reverb":
+        _apply_pitch(wav, pitch_semitones())
     subprocess.Popen(
         ["mpv", "--no-video", "--ao=pipewire", "--volume=90", wav],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return engine
+    return used
