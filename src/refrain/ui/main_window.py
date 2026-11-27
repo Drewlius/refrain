@@ -2,6 +2,7 @@
 
 import logging
 import random
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -43,7 +44,7 @@ from PySide6.QtWidgets import (
 from .. import APP_NAME
 from ..control import ControlServer
 from ..library import Track
-from ..scrobbler import Scrobbler
+from ..scrobbler import Scrobbler, qualifies_for_scrobble
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
 from .covers import cover_icon, cover_pixmap
@@ -53,7 +54,7 @@ from .tag_editor import TagEditorDialog
 
 log = logging.getLogger(__name__)
 
-COLUMNS = ["Title", "Artist", "Album", "Track", "Year", "Genre", "Length"]
+COLUMNS = ["Title", "Artist", "Album", "Track", "Year", "Genre", "Length", "Plays"]
 
 
 def format_duration(seconds):
@@ -65,10 +66,12 @@ class TracksModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._tracks = []
+        self._play_counts = {}
 
-    def set_tracks(self, tracks):
+    def set_tracks(self, tracks, play_counts=None):
         self.beginResetModel()
         self._tracks = tracks
+        self._play_counts = play_counts or {}
         self.endResetModel()
 
     def track_at(self, row):
@@ -96,6 +99,7 @@ class TracksModel(QAbstractTableModel):
             return None
         track = self._tracks[index.row()]
         if role == Qt.DisplayRole:
+            count, last = self._play_counts.get(track.id, (0, 0))
             values = [
                 track.title,
                 track.artist,
@@ -104,9 +108,15 @@ class TracksModel(QAbstractTableModel):
                 track.year,
                 track.genre,
                 format_duration(track.duration),
+                str(count) if count else "",
             ]
             return values[index.column()]
-        if role == Qt.TextAlignmentRole and index.column() in (3, 4, 6):
+        if role == Qt.ToolTipRole:
+            count, last = self._play_counts.get(track.id, (0, 0))
+            if count:
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last))
+                return f"Played {count} times, last on {when}"
+        if role == Qt.TextAlignmentRole and index.column() in (3, 4, 6, 7):
             return Qt.AlignRight | Qt.AlignVCenter
         if role == Qt.UserRole:
             return track.id
@@ -157,6 +167,7 @@ class MainWindow(QMainWindow):
         self._scan_worker = None
         self._really_quit = False
         self._view_playlist = None  # playlist id when viewing a playlist
+        self._play_started = None  # (track, monotonic) for play-history tracking
         self.scrobbler = Scrobbler(
             token=self.settings.value("listenbrainz/token", ""),
             enabled=self.settings.value("listenbrainz/enabled", True, type=bool),
@@ -565,6 +576,7 @@ class MainWindow(QMainWindow):
         status = {"playing": "Playing", "paused": "Paused"}.get(state, "Stopped")
         self.mpris.update_playback_status(status)
         if state == "ended":
+            self._record_play()
             self.scrobbler.track_stopped()
             self.next_track(automatic=True)
 
@@ -581,6 +593,7 @@ class MainWindow(QMainWindow):
         elif action == "previous":
             self.previous_track()
         elif action == "stop":
+            self._record_play()
             self.scrobbler.track_stopped()
             self.player.stop()
         elif action == "quit":
@@ -620,6 +633,17 @@ class MainWindow(QMainWindow):
             if tracks:
                 self.play_track(tracks[0], queue=tracks)
 
+    def _record_play(self):
+        """Count a listen once it qualifies (same rule as scrobbling)."""
+        current = self._play_started
+        self._play_started = None
+        if not current:
+            return
+        track, started = current
+        if track.id and qualifies_for_scrobble(time.monotonic() - started, track.duration or 0):
+            self.library.record_play(track.id)
+            self.refresh_library()
+
     # ------------------------------------------------------------------ library
 
     def refresh_library(self):
@@ -634,7 +658,7 @@ class MainWindow(QMainWindow):
                 ]
         else:
             tracks = self.library.tracks(self.search.text().strip())
-        self.model.set_tracks(tracks)
+        self.model.set_tracks(tracks, self.library.play_counts())
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
         if self.views.currentIndex() == 1:
@@ -684,6 +708,8 @@ class MainWindow(QMainWindow):
         elif track not in self._queue:
             self._queue = self.model.tracks
         self._current = track
+        self._record_play()
+        self._play_started = (track, time.monotonic())
         self.scrobbler.track_stopped()
         try:
             self.player.play(track.path)
@@ -917,6 +943,7 @@ class MainWindow(QMainWindow):
 
     def quit_app(self):
         self._really_quit = True
+        self._record_play()
         self.scrobbler.close()
         self.settings.setValue("geometry", self.saveGeometry())
         self.tray.hide()

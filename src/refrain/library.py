@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS playlist_items (
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
     PRIMARY KEY (playlist_id, track_id)
 );
+
+CREATE TABLE IF NOT EXISTS plays (
+    id INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    played_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_plays_track ON plays(track_id);
+CREATE INDEX IF NOT EXISTS idx_plays_time ON plays(played_at);
 """
 
 
@@ -332,6 +340,59 @@ class Library:
                 "DELETE FROM playlist_items WHERE playlist_id = ? AND track_id = ?",
                 [(playlist_id, t) for t in track_ids],
             )
+
+    # ------------------------------------------------------------------ play history
+
+    def record_play(self, track_id, played_at=None):
+        """Record one qualified listen of a track."""
+        import time
+
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO plays(track_id, played_at) VALUES (?, ?)",
+                (track_id, int(played_at or time.time())),
+            )
+
+    def play_counts(self):
+        """Map track_id -> (play_count, last_played_at)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT track_id, COUNT(*) AS count, MAX(played_at) AS last FROM plays GROUP BY track_id"
+            ).fetchall()
+        return {r["track_id"]: (r["count"], r["last"]) for r in rows}
+
+    def top_tracks(self, limit=25):
+        """Most-played tracks, most plays first."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.*, COUNT(p.id) AS play_count, MAX(p.played_at) AS last_played
+                FROM plays p JOIN tracks t ON t.id = p.track_id
+                GROUP BY p.track_id ORDER BY play_count DESC, last_played DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "track": Track.from_row(r),
+                "play_count": r["play_count"],
+                "last_played": r["last_played"],
+            }
+            for r in rows
+        ]
+
+    def recent_plays(self, limit=50):
+        """Most recent qualified listens, newest first."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.*, p.played_at FROM plays p
+                JOIN tracks t ON t.id = p.track_id
+                ORDER BY p.played_at DESC LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [{"track": Track.from_row(r), "played_at": r["played_at"]} for r in rows]
 
     def playlist_tracks(self, playlist_id):
         with self._lock:

@@ -169,6 +169,30 @@ def delete_playlist(playlist_id: int) -> str:
     return json.dumps({"deleted": playlist_id})
 
 
+@server.tool()
+def top_tracks(limit: int = 25) -> str:
+    """Most-played tracks with play counts and last-played timestamps.
+    Great for building playlists around the user's proven favorites."""
+    rows = _lib().top_tracks(limit)
+    return json.dumps(
+        [
+            dict(
+                _track_dict(row["track"]),
+                play_count=row["play_count"],
+                last_played=row["last_played"],
+            )
+            for row in rows
+        ]
+    )
+
+
+@server.tool()
+def play_history(limit: int = 50) -> str:
+    """Most recent qualified listens (half the track or 4 minutes), newest first."""
+    rows = _lib().recent_plays(limit)
+    return json.dumps([dict(_track_dict(row["track"]), played_at=row["played_at"]) for row in rows])
+
+
 # ---------------------------------------------------------------------- playback
 
 
