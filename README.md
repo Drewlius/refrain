@@ -39,7 +39,7 @@ A modern, local-first music library and player for Linux.
   "mcp": {
     "refrain": {
       "type": "local",
-      "command": ["~/Projects/MusicProject/.venv/bin/refrain-mcp"]
+      "command": ["/home/slippy/Projects/MusicProject/.venv/bin/refrain-mcp"]
     }
   }
 }
