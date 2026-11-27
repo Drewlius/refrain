@@ -32,8 +32,9 @@ A modern, local-first music library and player for Linux.
   create_playlist, add_tracks_to_playlist, get_playlist, delete_playlist,
   playback_control, play_file, announce.
   Announcements use Piper neural TTS (offline, natural-sounding) with the
-  en_US-lessac-high voice in ~/.local/share/refrain/voices; espeak-ng is only
-  a fallback. Other Piper voices can be dropped into the same directory.
+  en_US-ryan-high male voice in ~/.local/share/refrain/voices; espeak-ng is
+  only a fallback. Drop other Piper voices into the same directory and set
+  REFRAIN_VOICE=<name> to override.
 
 ### MCP client config
 

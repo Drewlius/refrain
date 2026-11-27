@@ -16,14 +16,27 @@ log = logging.getLogger(__name__)
 VOICES_DIR = (
     Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "refrain" / "voices"
 )
-DEFAULT_VOICE = "en_US-lessac-high"
+# Preferred voices, in order; the first one present on disk wins.
+# Set REFRAIN_VOICE to a voice name to override.
+VOICE_PREFERENCE = ["en_US-ryan-high", "en_US-joe-medium", "en_US-lessac-high"]
+
+
+def _voice_name():
+    override = os.environ.get("REFRAIN_VOICE")
+    if override:
+        return override
+    for name in VOICE_PREFERENCE:
+        if (VOICES_DIR / f"{name}.onnx").is_file():
+            return name
+    return VOICE_PREFERENCE[0]
+
 
 _voice = None
 _voice_error = None
 
 
 def piper_available():
-    return (VOICES_DIR / f"{DEFAULT_VOICE}.onnx").is_file()
+    return (VOICES_DIR / f"{_voice_name()}.onnx").is_file()
 
 
 def _load_voice():
@@ -33,7 +46,7 @@ def _load_voice():
     try:
         from piper import PiperVoice
 
-        _voice = PiperVoice.load(str(VOICES_DIR / f"{DEFAULT_VOICE}.onnx"))
+        _voice = PiperVoice.load(str(VOICES_DIR / f"{_voice_name()}.onnx"))
     except Exception as exc:
         log.warning("Piper voice failed to load: %s", exc)
         _voice_error = exc
