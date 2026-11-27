@@ -84,7 +84,10 @@ class SettingsDialog(QDialog):
         form.addRow("Reference clip", reference_row)
 
         self.transcript = QPlainTextEdit(settings.value("tts/reverb/transcript", ""))
-        self.transcript.setPlaceholderText("Exact transcript of the reference clip")
+        self.transcript.setPlaceholderText(
+            "Exact transcript of ONLY the words spoken in the clip "
+            "(a mismatch produces garbled audio)"
+        )
         self.transcript.setMaximumHeight(70)
         form.addRow("Transcript", self.transcript)
 

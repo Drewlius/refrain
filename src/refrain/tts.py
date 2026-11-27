@@ -118,12 +118,47 @@ def _load_reverb():
     return _reverb_tts
 
 
+def _reference_wav(reference):
+    """Reverb reads audio via libsndfile, which rejects m4a/aac and some
+    other containers. Convert any reference to a 24 kHz mono WAV, cached by
+    path + modification time."""
+    import hashlib
+
+    source = Path(reference)
+    if source.suffix.lower() == ".wav":
+        return str(source)
+    digest = hashlib.md5(f"{source}:{source.stat().st_mtime}".encode()).hexdigest()[:12]
+    target = VOICES_DIR / f"reference-{digest}.wav"
+    if not target.exists():
+        VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source),
+                "-ar",
+                "24000",
+                "-ac",
+                "1",
+                str(target),
+            ],
+            check=True,
+        )
+    return str(target)
+
+
 def _reverb_cloned_voice(tts):
     global _reverb_voice, _reverb_voice_key
     config = reverb_config()
     key = (config["reference"], config["transcript"], config["language"])
     if _reverb_voice is None or _reverb_voice_key != key:
-        _reverb_voice = tts.voice(config["reference"], config["transcript"], config["language"])
+        _reverb_voice = tts.voice(
+            _reference_wav(config["reference"]), config["transcript"], config["language"]
+        )
         _reverb_voice_key = key
     return _reverb_voice
 

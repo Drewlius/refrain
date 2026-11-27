@@ -34,7 +34,9 @@ A modern, local-first music library and player for Linux.
   Announcements use Reverb-TTS voice cloning when configured (Settings → DJ
   Voice): supply a 3–10 second reference clip and its transcript, pick a
   quality variant (int8 recommended), and every announcement speaks in that
-  voice. Piper (en_US-ryan-high male voice in ~/.local/share/refrain/voices)
+  voice. The transcript must contain exactly the words spoken in the clip;
+  a mismatch produces garbled output. Non-WAV references (m4a, aac, etc.)
+  are converted automatically. Piper (en_US-ryan-high male voice in ~/.local/share/refrain/voices)
   is the default for new installs and the automatic fallback; espeak-ng is
   the last resort. REFRAIN_VOICE=<name> picks another Piper voice and
   REFRAIN_PITCH_SEMITONES tweaks its pitch (default -2, 0 disables).
