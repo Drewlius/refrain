@@ -164,28 +164,15 @@ def play_file(path: str) -> str:
 @server.tool()
 def announce(text: str) -> str:
     """Speak a short message over the speakers (DJ-style interjection).
-    Requires espeak-ng installed on the host. Plays alongside the music."""
-    import shutil
-    import subprocess
-    import tempfile
+    Uses Piper neural voices when available, espeak-ng as fallback.
+    Plays alongside the music."""
+    from .tts import speak
 
-    engine = shutil.which("espeak-ng") or shutil.which("espeak")
-    if engine is None:
-        return json.dumps(
-            {
-                "error": "no TTS engine found",
-                "hint": "Install espeak-ng (pacman -S espeak-ng) to enable spoken announcements.",
-            }
-        )
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-        wav = tmp.name
-    subprocess.run([engine, "-w", wav, text[:500]], check=True)
-    subprocess.Popen(
-        ["mpv", "--no-video", "--ao=pipewire", "--volume=90", wav],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    return json.dumps({"announced": text})
+    try:
+        engine = speak(text)
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"announced": text, "engine": engine})
 
 
 def main():
