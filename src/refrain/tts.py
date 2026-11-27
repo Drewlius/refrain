@@ -71,11 +71,48 @@ def synthesize(text, wav_path):
     raise RuntimeError("No TTS engine available. Install piper-tts and a voice, or espeak-ng.")
 
 
+def pitch_semitones():
+    """Pitch adjustment in semitones; negative deepens the voice."""
+    try:
+        return float(os.environ.get("REFRAIN_PITCH_SEMITONES", "-2"))
+    except ValueError:
+        return -2.0
+
+
+def _apply_pitch(wav_path, semitones):
+    """Shift pitch without changing duration, via ffmpeg's resample+atempo."""
+    if not semitones or not shutil.which("ffmpeg"):
+        return
+    import wave
+
+    with wave.open(wav_path, "rb") as w:
+        rate = w.getframerate()
+    factor = 2 ** (semitones / 12.0)
+    shifted = wav_path + ".shifted.wav"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            wav_path,
+            "-af",
+            f"asetrate={int(rate * factor)},aresample={rate},atempo={1 / factor:.5f}",
+            shifted,
+        ],
+        check=True,
+    )
+    os.replace(shifted, wav_path)
+
+
 def speak(text):
     """Synthesize and play *text* through PipeWire. Returns the engine used."""
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         wav = tmp.name
     engine = synthesize(text, wav)
+    _apply_pitch(wav, pitch_semitones())
     subprocess.Popen(
         ["mpv", "--no-video", "--ao=pipewire", "--volume=90", wav],
         stdout=subprocess.DEVNULL,

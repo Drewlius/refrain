@@ -34,7 +34,8 @@ A modern, local-first music library and player for Linux.
   Announcements use Piper neural TTS (offline, natural-sounding) with the
   en_US-ryan-high male voice in ~/.local/share/refrain/voices; espeak-ng is
   only a fallback. Drop other Piper voices into the same directory and set
-  REFRAIN_VOICE=<name> to override.
+  REFRAIN_VOICE=<name> to override. REFRAIN_PITCH_SEMITONES adjusts the pitch
+  (default -2 for a deeper DJ voice; 0 disables the shift).
 
 ### MCP client config
 
