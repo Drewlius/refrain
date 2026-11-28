@@ -248,21 +248,30 @@ def synthesize_announcement(text, engine=None):
     return used, wav, len(audio) / rate
 
 
+_players = []
+
+
 def play_wav(wav, volume=90):
     """Play a WAV through PipeWire with no window and no user mpv config."""
-    subprocess.Popen(
-        [
-            "mpv",
-            "--no-config",
-            "--no-video",
-            "--force-window=no",
-            "--really-quiet",
-            "--ao=pipewire",
-            f"--volume={volume}",
-            wav,
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    # Reap finished players so they don't linger as zombies.
+    for proc in _players:
+        proc.poll()
+    _players[:] = [p for p in _players if p.returncode is None]
+    _players.append(
+        subprocess.Popen(
+            [
+                "mpv",
+                "--no-config",
+                "--no-video",
+                "--force-window=no",
+                "--really-quiet",
+                "--ao=pipewire",
+                f"--volume={volume}",
+                wav,
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     )
 
 
