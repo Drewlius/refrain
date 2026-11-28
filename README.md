@@ -65,7 +65,7 @@ A few details that matter:
 The app polls the database every few seconds, so playlists an AI creates appear
 in the sidebar on their own.
 
-## What you need
+## Requirements
 
 | Feature | Requires |
 | --- | --- |
@@ -73,8 +73,15 @@ in the sidebar on their own.
 | Media keys, KDE/GNOME media panel | PyGObject (system package) |
 | DJ announcements | Piper, Reverb-TTS, or espeak-ng |
 
-Each of those is optional beyond the first row. If you skip the DJ extras the
-player still works normally, just without announcements.
+Everything past the first row is optional. Skip the DJ extras and the player
+works normally, just without announcements. PipeWire is the default output;
+change `audio_output` in `player.py` to use another mpv output.
+
+On Debian/Ubuntu the system packages are:
+
+```sh
+sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg espeak-ng
+```
 
 ## Features
 
@@ -106,20 +113,6 @@ player still works normally, just without announcements.
 - **Play history:** for your own curiosity, and to help your agent DJ curate
   playlists that suit you. A Plays column shows counts per track, with
   last-played time in the tooltip.
-
-## Requirements
-
-- Python 3.11+
-- mpv and ffmpeg
-- PipeWire, or another mpv audio output (change `audio_output` in `player.py`)
-- PyGObject (system package, used for MPRIS over D-Bus)
-- espeak-ng (system package, only needed if no other voice engine is available)
-
-On Debian/Ubuntu the system packages are:
-
-```sh
-sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg espeak-ng
-```
 
 ## Install / run
 
