@@ -20,7 +20,7 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 
 - The venv **must** have `include-system-site-packages = true` in `.venv/pyvenv.cfg` (PyGObject/`gi` comes from the system, not pip). If the venv's python symlinks vanish after a system Python upgrade, `python3 -m venv .venv` repairs it without losing installed packages.
 - `library.DEFAULT_DB_PATH` is computed **at import time** from `XDG_DATA_HOME`. For tests/demos set the env var in the shell before running Python, not after importing.
-- **MCP code changes require killing `refrain-mcp` processes** (they are long-lived children of opencode/agent sessions and survive client restarts). Same for the app after GUI changes: kill `^/home/slippy/Projects/MusicProject/.venv/bin/python3 .venv/bin/refrain$`. Anchor the pgrep pattern or it kills your own shell.
+- **MCP code changes require killing `refrain-mcp` processes** (they are long-lived children of opencode/agent sessions and survive client restarts). Same for the app after GUI changes: kill the app process by matching `.venv/bin/python3 .venv/bin/refrain$`. Anchor the pgrep pattern or it kills your own shell.
 - Playback tests need `mpv` and `ffmpeg` on PATH; they use mpv's `null` audio output. libmpv wants `LC_NUMERIC=C` set right before `mpv.MPV()` (Qt resets the locale).
 
 ## Non-obvious architecture
