@@ -72,33 +72,33 @@ class SettingsDialog(QDialog):
         self.engine.addItem("espeak-ng (robotic fallback)", "espeak")
         current = settings.value("tts/engine", "auto")
         self.engine.setCurrentIndex(max(0, self.engine.findData(current)))
+        self.engine.currentIndexChanged.connect(self._update_reverb_fields)
         form.addRow("Engine", self.engine)
 
         reference_row = QHBoxLayout()
         self.reference = QLineEdit(settings.value("tts/reverb/reference", ""))
-        self.reference.setPlaceholderText("3–10 seconds of speech (wav, mp3, m4a, flac…)")
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse_reference)
+        self.reference.setPlaceholderText(
+            "WAV, 3-10 seconds (other formats converted automatically)"
+        )
+        self.browse_button = QPushButton("Browse…")
+        self.browse_button.clicked.connect(self._browse_reference)
         reference_row.addWidget(self.reference, 1)
-        reference_row.addWidget(browse)
+        reference_row.addWidget(self.browse_button)
         form.addRow("Reference clip", reference_row)
 
         self.transcript = QPlainTextEdit(settings.value("tts/reverb/transcript", ""))
-        self.transcript.setPlaceholderText(
-            "Exact transcript of ONLY the words spoken in the clip "
-            "(a mismatch produces garbled audio)"
-        )
+        self.transcript.setPlaceholderText("Exact Transcript of audio.")
         self.transcript.setMaximumHeight(70)
         form.addRow("Transcript", self.transcript)
 
         self.variant = QComboBox()
-        for label in [
-            "int8 (medium, recommended)",
-            "fp16 (high, GPU)",
-            "fp32 (highest, slow)",
-            "int4 (smallest)",
+        for label, value in [
+            ("int4 — Fast", "int4"),
+            ("int8 — Normal", "int8"),
+            ("fp16 — Slow", "fp16"),
+            ("fp32 — Slowest", "fp32"),
         ]:
-            self.variant.addItem(label, label.split(" ")[0])
+            self.variant.addItem(label, value)
         self.variant.setCurrentIndex(
             max(0, self.variant.findData(settings.value("tts/reverb/variant", "int8")))
         )
@@ -110,7 +110,14 @@ class SettingsDialog(QDialog):
         self.test_result.setWordWrap(True)
         form.addRow(self.test_button, self.test_result)
         self.voice_tested.connect(self._voice_tested)
+        self._update_reverb_fields()
         return group
+
+    def _update_reverb_fields(self):
+        # Reference clip, transcript and model quality only apply to Reverb.
+        enabled = self.engine.currentData() in ("auto", "reverb")
+        for widget in (self.reference, self.browse_button, self.transcript, self.variant):
+            widget.setEnabled(enabled)
 
     def _browse_reference(self):
         path, _ = QFileDialog.getOpenFileName(
