@@ -77,11 +77,23 @@ Everything past the first row is optional. Skip the DJ extras and the player
 works normally, just without announcements. PipeWire is the default output;
 change `audio_output` in `player.py` to use another mpv output.
 
-On Debian/Ubuntu the system packages are:
+<details>
+<summary>Debian / Ubuntu</summary>
 
 ```sh
 sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg espeak-ng
 ```
+
+</details>
+
+<details>
+<summary>Arch Linux</summary>
+
+```sh
+sudo pacman -S python python-gobject mpv ffmpeg espeak-ng
+```
+
+</details>
 
 ## Features
 
