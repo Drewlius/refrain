@@ -71,7 +71,7 @@ in the sidebar on their own.
 | --- | --- |
 | Playing and importing music | Python 3.11+, mpv, ffmpeg |
 | Media keys, KDE/GNOME media panel | PyGObject (system package) |
-| DJ announcements | Piper, Reverb-TTS, or espeak-ng |
+| DJ announcements | MCP server + agent config, and Piper, Reverb-TTS, or espeak-ng |
 
 Everything past the first row is optional. Skip the DJ extras and the player
 works normally, just without announcements. PipeWire is the default output;
@@ -138,7 +138,9 @@ sed -i 's/include-system-site-packages = false/include-system-site-packages = tr
 .venv/bin/refrain
 ```
 
-For DJ announcements, add one or both voice engines:
+DJ announcements need all three pieces: the MCP server (already installed
+above), the agent config from [MCP client config](#mcp-client-config), and at
+least one voice engine. Without the agent connection nothing will speak:
 
 ```sh
 .venv/bin/pip install -e '.[tts]'      # Piper
