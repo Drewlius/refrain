@@ -81,6 +81,15 @@ QPushButton#playButton {{
 QPushButton#playButton:hover {{ background: {text}; }}
 QPushButton#transportButton {{ border: none; border-radius: 19px; background: transparent; }}
 QPushButton#transportButton:hover {{ background: {alt}; }}
+QPushButton#transportToggle {{
+    border: 1px solid {border}; border-radius: 8px; background: transparent;
+    color: {subtext}; font-size: 12px;
+}}
+QPushButton#transportToggle:hover {{ background: {alt}; color: {text}; }}
+QPushButton#transportToggle:checked {{
+    background: {accent}; color: {accent_text}; border-color: {accent}; font-weight: 700;
+}}
+QLabel#emptyState {{ color: {subtext}; font-size: 16px; }}
 QListWidget#albumGrid {{ background: {window}; border: none; }}
 QListWidget#albumGrid::item {{
     background: {base}; border-radius: 10px; padding: 8px; color: {text};

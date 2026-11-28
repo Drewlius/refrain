@@ -240,6 +240,8 @@ class MainWindow(QMainWindow):
         self.playlists_list = QListWidget()
         self.playlists_list.setObjectName("playlistsList")
         self.playlists_list.setMaximumHeight(180)
+        self.playlists_list.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.playlists_list.setTextElideMode(Qt.ElideNone)
         self.playlists_list.itemActivated.connect(
             lambda item: self.show_playlist(item.data(Qt.UserRole))
         )
@@ -294,9 +296,23 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        for column in (3, 4, 5):  # Track number, Year, Genre hidden until wanted
+            self.table.setColumnHidden(column, True)
+        for column in (6, 7):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        header = self.table.horizontalHeader()
+        header.setContextMenuPolicy(Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._header_menu)
         self.table.doubleClicked.connect(self._row_activated)
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
+
+        self.empty_label = QLabel(
+            "No tracks here yet.\nUse Add Folder… to import your music.", self.table.viewport()
+        )
+        self.empty_label.setObjectName("emptyState")
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        self.empty_label.setVisible(False)
 
         self.albums_grid = QListWidget()
         self.albums_grid.setObjectName("albumGrid")
@@ -344,6 +360,7 @@ class MainWindow(QMainWindow):
         for playlist in self.library.playlists():
             item = QListWidgetItem(f"{playlist['name']}  ({playlist['count']})")
             item.setData(Qt.UserRole, playlist["id"])
+            item.setToolTip(playlist["name"])
             self.playlists_list.addItem(item)
             if playlist["id"] == selected:
                 self.playlists_list.setCurrentItem(item)
@@ -471,6 +488,9 @@ class MainWindow(QMainWindow):
 
         style = self.style()
         self.shuffle_button = QPushButton("Shuffle")
+        self.shuffle_button.setObjectName("transportToggle")
+        self.shuffle_button.setToolTip("Shuffle")
+        self.shuffle_button.setFixedSize(76, 30)
         self.shuffle_button.setCheckable(True)
         self.shuffle_button.toggled.connect(self._shuffle_toggled)
         controls.addWidget(self.shuffle_button)
@@ -490,13 +510,19 @@ class MainWindow(QMainWindow):
         for b in (self.prev_button, self.play_button, self.next_button):
             controls.addWidget(b)
 
-        self.repeat_button = QPushButton("Repeat: Off")
+        self.repeat_button = QPushButton("Repeat")
+        self.repeat_button.setObjectName("transportToggle")
+        self.repeat_button.setFixedSize(76, 30)
+        self.repeat_button.setCheckable(True)
+        self.repeat_button.setToolTip("Repeat: Off")
         self.repeat_button.clicked.connect(self._cycle_repeat)
         controls.addWidget(self.repeat_button)
         controls.addStretch(1)
 
         controls.addSpacing(16)
-        controls.addWidget(QLabel("Volume"))
+        volume_icon = QLabel()
+        volume_icon.setPixmap(style.standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(18, 18)))
+        controls.addWidget(volume_icon)
         self.volume = QSlider(Qt.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(120)
@@ -661,6 +687,10 @@ class MainWindow(QMainWindow):
         self.model.set_tracks(tracks, self.library.play_counts())
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
+        self.empty_label.setVisible(not tracks)
+        if not tracks:
+            self.empty_label.resize(self.table.viewport().size())
+            self.empty_label.move(0, 0)
         if self.views.currentIndex() == 1:
             self._refresh_albums()
         elif self.views.currentIndex() == 2:
@@ -816,10 +846,26 @@ class MainWindow(QMainWindow):
     def _cycle_repeat(self):
         order = ["None", "All", "One"]
         self._repeat = order[(order.index(self._repeat) + 1) % len(order)]
-        self.repeat_button.setText(f"Repeat: {self._repeat}")
+        self.repeat_button.setText(
+            {"None": "Repeat", "All": "Repeat All", "One": "Repeat One"}[self._repeat]
+        )
+        self.repeat_button.setFixedWidth(76 if self._repeat == "None" else 96)
+        self.repeat_button.setChecked(self._repeat != "None")
+        self.repeat_button.setToolTip(f"Repeat: {self._repeat}")
         self.mpris.update_loop_status(
             {"None": "None", "All": "Playlist", "One": "Track"}[self._repeat]
         )
+
+    def _header_menu(self, pos):
+        menu = QMenu(self)
+        for column, name in enumerate(COLUMNS):
+            action = menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(not self.table.isColumnHidden(column))
+            action.toggled.connect(
+                lambda checked, c=column: self.table.setColumnHidden(c, not checked)
+            )
+        menu.exec(self.table.horizontalHeader().viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ dialogs
 

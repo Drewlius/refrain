@@ -26,6 +26,10 @@ A modern, local-first music library and player for Linux.
   Settings; Verify Token checks it. Network runs off the UI thread.
 - **Playlists:** create/rename/delete in the sidebar, add tracks from the
   track context menu, play them like any other view.
+- **Play history:** every qualified listen (half the track or 4 minutes) is
+  counted. A Plays column shows counts per track, with last-played time in
+  the tooltip; agents get top_tracks and play_history MCP tools for
+  building playlists from actual listening habits.
 - **MCP server (`refrain-mcp`):** lets an AI search your library, create
   dynamic playlists, control playback, and (with espeak-ng installed) speak
   DJ-style announcements. Tools: search_tracks, library_stats, list_playlists,
