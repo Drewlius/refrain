@@ -67,21 +67,20 @@ def _mpris_proxy():
 
 
 def _mpris_call(method, *args):
-    from gi.repository import Gio
+    from gi.repository import GLib
 
     proxy = _mpris_proxy()
-    return proxy.call_sync(method, Gio.VariantTuple.new(*args) if args else None, 0, 5000, None)
+    params = GLib.Variant("(s)", args) if args else None
+    return proxy.call_sync(method, params, 0, 5000, None)
 
 
 def _mpris_get(name):
-    from gi.repository import Gio
+    from gi.repository import GLib
 
     proxy = _mpris_proxy()
     result = proxy.call_sync(
         "org.freedesktop.DBus.Properties.Get",
-        Gio.VariantTuple.new(
-            Gio.Variant.new_string("org.mpris.MediaPlayer2.Player"), Gio.Variant.new_string(name)
-        ),
+        GLib.Variant("(ss)", ("org.mpris.MediaPlayer2.Player", name)),
         0,
         5000,
         None,
@@ -90,15 +89,13 @@ def _mpris_get(name):
 
 
 def _mpris_set(name, type_string, value):
-    from gi.repository import Gio
+    from gi.repository import GLib
 
     proxy = _mpris_proxy()
     proxy.call_sync(
         "org.freedesktop.DBus.Properties.Set",
-        Gio.VariantTuple.new(
-            Gio.Variant.new_string("org.mpris.MediaPlayer2.Player"),
-            Gio.Variant.new_string(name),
-            Gio.Variant(type_string, value),
+        GLib.Variant(
+            "(ssv)", ("org.mpris.MediaPlayer2.Player", name, GLib.Variant(type_string, value))
         ),
         0,
         5000,
