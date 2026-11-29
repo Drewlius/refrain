@@ -6,7 +6,7 @@ Pick one engine below, then do the connection steps at the end.
 
 ## Piper (the default)
 
-1. Install the package.
+1. Install the package:
 
 ```sh
 .venv/bin/pip install -e '.[tts]'
@@ -15,10 +15,10 @@ Pick one engine below, then do the connection steps at the end.
 2. Make sure a Piper voice file is in `~/.local/share/refrain/voices`.
    The default voice is `en_US-ryan-high`.
 
-3. (Optional) Set `REFRAIN_VOICE` to another voice name if you want to use it
-   instead of the default.
+3. (Optional) Set `REFRAIN_VOICE` to another voice name if you want to use
+   one instead of the default.
 
-4. Start the app.
+4. Start the app:
 
 ```sh
 .venv/bin/refrain
@@ -29,7 +29,7 @@ Pick one engine below, then do the connection steps at the end.
 
 ## Reverb-TTS voice cloning
 
-1. Install the package.
+1. Install the package:
 
 ```sh
 .venv/bin/pip install -e '.[reverb]'
@@ -40,9 +40,8 @@ Pick one engine below, then do the connection steps at the end.
 3. Choose a 3 to 10 second audio clip as the reference clip. Any format ffmpeg
    can read works; the app converts it to WAV automatically.
 
-4. Enter the exact transcript of the words spoken in that clip.
-   The words must match exactly. Extra words or missing words will make the
-   cloned voice sound garbled.
+4. Enter the exact transcript of the words spoken in that clip. Extra words or
+   missing words will make the cloned voice sound garbled.
 
 5. Pick a quality variant: int4 (fast), int8 (normal), fp16 (slow), or fp32
    (slowest). int8 is recommended.
@@ -70,7 +69,7 @@ sudo pacman -S espeak-ng
 
 2. Make sure `espeak-ng` is on your `PATH`.
 
-3. Start the app.
+3. Start the app:
 
 ```sh
 .venv/bin/refrain
@@ -81,7 +80,7 @@ sudo pacman -S espeak-ng
 
 ## Connect your AI agent to the MCP server
 
-1. Start the MCP server process.
+1. Start the MCP server process:
 
 ```sh
 .venv/bin/refrain-mcp
