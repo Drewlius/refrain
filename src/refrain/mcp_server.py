@@ -1,9 +1,9 @@
 """MCP server: let an AI search the library, build playlists, and control playback.
 
 Run with ``refrain-mcp`` (stdio transport). Library and playlist operations
-share Refrain's SQLite database; the running app picks up playlist changes
-within a few seconds. Playback control goes through MPRIS D-Bus, so the
-desktop app must be running for those tools.
+share Refrain's SQLite database and notify the running app through its local
+control socket. Playback control goes through MPRIS D-Bus, so the desktop app
+must be running for those tools.
 """
 
 import json
@@ -130,6 +130,16 @@ def library_stats() -> str:
 # ---------------------------------------------------------------------- playlists
 
 
+def _notify_playlists_changed():
+    """Refresh the running app immediately; do nothing if it is not running."""
+    from .control import send_command
+
+    try:
+        send_command({"action": "refresh_playlists"})
+    except OSError as exc:
+        log.debug("Could not notify Refrain of playlist changes: %s", exc)
+
+
 @server.tool()
 def list_playlists() -> str:
     """List playlists with their names, IDs and track counts."""
@@ -139,10 +149,11 @@ def list_playlists() -> str:
 @server.tool()
 def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
     """Create a playlist, optionally adding tracks by ID (see search_tracks).
-    The running Refrain app shows it within a few seconds."""
+    The running Refrain app refreshes immediately."""
     playlist_id = _lib().create_playlist(name)
     if track_ids:
         _lib().add_to_playlist(playlist_id, track_ids)
+    _notify_playlists_changed()
     return json.dumps({"id": playlist_id, "name": name, "tracks_added": len(track_ids or [])})
 
 
@@ -150,6 +161,7 @@ def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
 def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
     """Append tracks to an existing playlist."""
     _lib().add_to_playlist(playlist_id, track_ids)
+    _notify_playlists_changed()
     return json.dumps({"added": len(track_ids)})
 
 
@@ -163,6 +175,7 @@ def get_playlist(playlist_id: int) -> str:
 def delete_playlist(playlist_id: int) -> str:
     """Delete a playlist (does not touch any audio files)."""
     _lib().delete_playlist(playlist_id)
+    _notify_playlists_changed()
     return json.dumps({"deleted": playlist_id})
 
 

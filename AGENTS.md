@@ -26,7 +26,7 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 ## Non-obvious architecture
 
 - **MPRIS** (`mpris.py`): Gio GDBus on its own thread with a **private `GLib.MainContext` pushed thread-default**. Using the default context silently hangs name acquisition when Qt is running. `Gio.VariantTuple` does not exist in PyGObject; build `GLib.Variant("(ss)", ...)` tuples.
-- **Queue control is not MPRIS** (MPRIS can't set a queue): `control.py` runs a Unix socket at `$XDG_RUNTIME_DIR/refrain.sock`. MCP `play_playlist`/`play_tracks` go through it; plain MPRIS Play only resumes.
+- **Queue control is not MPRIS** (MPRIS can't set a queue): `control.py` runs a Unix socket at `$XDG_RUNTIME_DIR/refrain.sock`. MCP `play_playlist`/`play_tracks` and playlist-refresh notifications go through it; plain MPRIS Play only resumes. Do not add a polling timer for MCP database changes.
 - **Tag writes** (`tags.py`): temp copy in same dir keeping the original suffix (mutagen detects WAV by extension), verify by re-reading, fsync file + dir, `os.replace`. WAV needs `add_tags()` (RIFF `_WaveID3`), tagless MP4 too.
 - **Announcements** (`tts.py`): engine auto = Reverb if configured else Piper else espeak. Config lives in QSettings("Refrain","Refrain") shared by GUI and MCP. Playback via `mpv --no-config --force-window=no` (user's mpv config would force a window).
 - **Reverb-TTS**: transcript must match the reference clip **exactly** (extra words = garbled audio). m4a references are converted to WAV by `_reference_wav` (libsndfile can't read m4a). Weights are CC BY-NC 4.0, code Apache 2.0.

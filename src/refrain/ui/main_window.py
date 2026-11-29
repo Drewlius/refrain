@@ -12,7 +12,6 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThread,
-    QTimer,
     Signal,
 )
 from PySide6.QtWidgets import (
@@ -183,11 +182,6 @@ class MainWindow(QMainWindow):
         self.refresh_playlists()
         self._control = ControlServer(self)
         self._control.command.connect(self._on_control_command)
-        # Pick up playlists created externally (e.g. by the MCP server).
-        self._playlist_timer = QTimer(self)
-        self._playlist_timer.setInterval(5000)
-        self._playlist_timer.timeout.connect(self.refresh_playlists)
-        self._playlist_timer.start()
 
     # ------------------------------------------------------------------ UI
 
@@ -647,7 +641,9 @@ class MainWindow(QMainWindow):
     def _on_control_command(self, command):
         """Commands from the MCP server via the local control socket."""
         action = command.get("action")
-        if action == "play_playlist":
+        if action == "refresh_playlists":
+            self.refresh_playlists()
+        elif action == "play_playlist":
             playlist_id = command.get("playlist_id")
             tracks = self.library.playlist_tracks(playlist_id)
             if tracks:
