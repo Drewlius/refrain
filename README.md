@@ -1,5 +1,7 @@
 # Refrain
 
+![Refrain hero banner](docs/refrain-hero.webp)
+
 A modern, local-first music library and player for Linux, with a built-in MCP
 server that lets your AI agent act as a local-only DJ. No cloud account, no
 remote service. The agent talks to Refrain on your machine and your music never
