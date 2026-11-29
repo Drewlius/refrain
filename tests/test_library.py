@@ -106,3 +106,49 @@ def test_sources_roundtrip(tmp_path):
     lib.add_source(tmp_path)
     assert lib.sources() == [str(tmp_path.resolve())]
     assert os.path.exists(tmp_path / "library.db")
+
+
+def test_iter_audio_files_skips_cover_images(tmp_path):
+    (tmp_path / "cover.jpg").write_bytes(b"image")
+    (tmp_path / "folder.png").write_bytes(b"image")
+    (tmp_path / "album.webp").write_bytes(b"image")
+    (tmp_path / "song.mp3").write_bytes(b"audio")
+    assert [p.name for p in iter_audio_files([tmp_path])] == ["song.mp3"]
+
+
+@requires_ffmpeg
+def test_scan_skips_image_with_audio_extension(tmp_path):
+    music = tmp_path / "music"
+    make_audio(music / "song.flac")
+    (music / "cover.mp3").write_bytes(b"\xff\xd8\xff\xe0" + b"not really audio")
+
+    lib = Library(tmp_path / "library.db")
+    lib.scan([music])
+    assert [t.title for t in lib.tracks()] == ["song"]
+
+
+@requires_ffmpeg
+def test_remove_tracks_preserves_files_and_cleans_related_rows(tmp_path):
+    music = tmp_path / "music"
+    path = make_audio(music / "song.flac")
+    lib = Library(tmp_path / "library.db")
+    lib.scan([music])
+    track = lib.tracks()[0]
+    playlist_id = lib.create_playlist("Favourites")
+    lib.add_to_playlist(playlist_id, [track.id])
+    lib.record_play(track.id)
+
+    lib.remove_tracks([track.id])
+
+    assert lib.tracks() == []
+    assert lib.playlist_tracks(playlist_id) == []
+    assert lib.play_counts() == {}
+    assert path.exists()
+
+    # Ordinary removal allows a later rescan to import the file again.
+    lib.scan([music])
+    track = lib.tracks()[0]
+    lib.remove_tracks([track.id], prevent_reimport=True)
+    lib.scan([music])
+    assert lib.tracks() == []
+    assert path.exists()

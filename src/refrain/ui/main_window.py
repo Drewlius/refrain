@@ -17,7 +17,10 @@ from PySide6.QtCore import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -910,6 +913,8 @@ class MainWindow(QMainWindow):
                 "Remove from This Playlist",
                 lambda: self._remove_from_playlist(self._view_playlist, [track.id]),
             )
+        menu.addSeparator()
+        menu.addAction("Remove from Library…", lambda: self._remove_from_library(track))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _add_to_playlist(self, playlist_id, track_ids):
@@ -926,6 +931,48 @@ class MainWindow(QMainWindow):
         self.library.remove_from_playlist(playlist_id, track_ids)
         self.refresh_playlists()
         self.refresh_library()
+
+    def _remove_from_library(self, track):
+        prevent_reimport = self._confirm_track_removal(track)
+        if prevent_reimport is None:
+            return
+        self.library.remove_tracks([track.id], prevent_reimport=prevent_reimport)
+        if self._current is not None and self._current.id == track.id:
+            self._play_started = None
+        self.refresh_playlists()
+        self.refresh_library()
+        self.statusBar().showMessage("Removed from library. The audio file was not deleted.", 5000)
+
+    def _confirm_track_removal(self, track):
+        """Return the exclusion choice, or None when the user cancels."""
+        if not self.settings.value("library/confirm_remove", True, type=bool):
+            return self.settings.value("library/prevent_reimport", False, type=bool)
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Remove Track From Library")
+        layout = QVBoxLayout(dialog)
+        name = track.title or Path(track.path).stem
+        label = QLabel(f"Are you sure you want to remove {name} from the library?")
+        label.setWordWrap(True)
+        layout.addWidget(label)
+
+        prevent = QCheckBox("Prevent importing this track again during rescans.")
+        prevent.setChecked(self.settings.value("library/prevent_reimport", False, type=bool))
+        layout.addWidget(prevent)
+        dont_ask = QCheckBox("Don't ask me again.")
+        layout.addWidget(dont_ask)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+
+        self.settings.setValue("library/prevent_reimport", prevent.isChecked())
+        if dont_ask.isChecked():
+            self.settings.setValue("library/confirm_remove", False)
+        return prevent.isChecked()
 
     def edit_tags(self, track):
         dialog = TagEditorDialog(track, self)

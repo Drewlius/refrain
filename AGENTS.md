@@ -31,6 +31,7 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 - **Announcements** (`tts.py`): engine auto = Reverb if configured else Piper else espeak. Config lives in QSettings("Refrain","Refrain") shared by GUI and MCP. Playback via `mpv --no-config --force-window=no` (user's mpv config would force a window).
 - **Reverb-TTS**: transcript must match the reference clip **exactly** (extra words = garbled audio). m4a references are converted to WAV by `_reference_wav` (libsndfile can't read m4a). Weights are CC BY-NC 4.0, code Apache 2.0.
 - **Play counts/scrobbles** use the same qualification rule (half the track or 4 min) in `scrobbler.qualifies_for_scrobble`; recording happens in `MainWindow._record_play`.
+- **Library removal** deletes database rows only, never audio files. `excluded_paths` prevents reimport when requested; confirmation preferences are QSettings keys `library/confirm_remove` and `library/prevent_reimport`. The scanner also rejects image signatures even when an image has an audio extension.
 
 ## Conventions
 

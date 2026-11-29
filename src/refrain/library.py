@@ -39,6 +39,10 @@ CREATE TABLE IF NOT EXISTS sources (
     path TEXT PRIMARY KEY
 );
 
+CREATE TABLE IF NOT EXISTS excluded_paths (
+    path TEXT PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE
@@ -119,6 +123,18 @@ def iter_audio_files(roots):
                     yield p
 
 
+def _is_image_file(path):
+    """Detect images even when they have been given an audio extension."""
+    try:
+        with open(path, "rb") as file:
+            header = file.read(12)
+    except OSError:
+        return False
+    return header.startswith(
+        (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"BM")
+    ) or (len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP")
+
+
 class Library:
     """Thread-safe wrapper around the SQLite database."""
 
@@ -172,9 +188,14 @@ class Library:
                 row["path"]: (row["mtime"], row["size"])
                 for row in self._conn.execute("SELECT path, mtime, size FROM tracks")
             }
+            excluded = {
+                row["path"] for row in self._conn.execute("SELECT path FROM excluded_paths")
+            }
         seen = set()
         for index, path in enumerate(files):
             resolved = str(path.resolve())
+            if resolved in excluded or _is_image_file(path):
+                continue
             seen.add(resolved)
             if progress:
                 progress(index + 1, len(files), path)
@@ -291,6 +312,23 @@ class Library:
                     track_id,
                 ),
             )
+
+    def remove_tracks(self, track_ids, prevent_reimport=False):
+        """Remove database entries and related rows, never the audio files."""
+        track_ids = list(track_ids)
+        if not track_ids:
+            return
+        placeholders = ",".join("?" for _ in track_ids)
+        with self._lock, self._conn:
+            if prevent_reimport:
+                rows = self._conn.execute(
+                    f"SELECT path FROM tracks WHERE id IN ({placeholders})", track_ids
+                ).fetchall()
+                self._conn.executemany(
+                    "INSERT OR IGNORE INTO excluded_paths(path) VALUES (?)",
+                    [(row["path"],) for row in rows],
+                )
+            self._conn.execute(f"DELETE FROM tracks WHERE id IN ({placeholders})", track_ids)
 
     # ------------------------------------------------------------------ playlists
 

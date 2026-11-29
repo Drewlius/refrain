@@ -1,5 +1,6 @@
 """Headless playback tests using mpv's null audio output."""
 
+import logging
 import shutil
 import time
 
@@ -58,13 +59,15 @@ def test_transport_controls(player, tmp_path):
 
 
 @requires_ffmpeg
-def test_equalizer_chain_applies_without_error(player, tmp_path):
+def test_equalizer_chain_applies_without_error(player, tmp_path, caplog):
+    caplog.set_level(logging.ERROR, logger="refrain.player")
     path = make_audio(tmp_path / "tone.flac", seconds=3.0)
     player.play(path)
     player.set_equalizer(-6.0, [3, 2, 1, 0, -1, -2, 0, 1, 2, 3])
     assert _wait_for(lambda: player.position > 0)
     player.set_equalizer(0.0, [0.0] * 10)  # bypass
     assert _wait_for(lambda: player.position > 0)
+    assert not caplog.records
 
 
 def test_events_emitted(player, tmp_path):
