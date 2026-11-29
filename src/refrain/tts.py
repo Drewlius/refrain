@@ -58,32 +58,47 @@ def reverb_configured():
 # ---------------------------------------------------------------------- piper
 
 
-def _voice_name():
-    override = os.environ.get("REFRAIN_VOICE")
-    if override:
-        return override
-    for name in VOICE_PREFERENCE:
-        if (VOICES_DIR / f"{name}.onnx").is_file():
+def available_piper_voices():
+    """Installed voice names with both a model and its JSON configuration."""
+    return sorted(
+        model.name[: -len(".onnx")]
+        for model in VOICES_DIR.glob("*.onnx")
+        if Path(f"{model}.json").is_file()
+    )
+
+
+def current_piper_voice():
+    """GUI selection first, environment override second, then any installed voice."""
+    installed = available_piper_voices()
+    configured = _settings().value("tts/piper/voice", "")
+    override = os.environ.get("REFRAIN_VOICE", "")
+    for name in (configured, override, *VOICE_PREFERENCE, *installed):
+        if name in installed:
             return name
-    return VOICE_PREFERENCE[0]
+    return configured or override or VOICE_PREFERENCE[0]
 
 
 _piper_voice = None
+_piper_voice_key = None
 _piper_error = None
 
 
 def piper_available():
-    return (VOICES_DIR / f"{_voice_name()}.onnx").is_file()
+    return current_piper_voice() in available_piper_voices()
 
 
 def _load_piper():
-    global _piper_voice, _piper_error
-    if _piper_voice is not None or _piper_error is not None:
+    global _piper_voice, _piper_voice_key, _piper_error
+    name = current_piper_voice()
+    if _piper_voice_key == name:
         return _piper_voice
+    _piper_voice_key = name
+    _piper_voice = None
     try:
         from piper import PiperVoice
 
-        _piper_voice = PiperVoice.load(str(VOICES_DIR / f"{_voice_name()}.onnx"))
+        _piper_voice = PiperVoice.load(str(VOICES_DIR / f"{name}.onnx"))
+        _piper_error = None
     except Exception as exc:
         log.warning("Piper voice failed to load: %s", exc)
         _piper_error = exc
@@ -199,10 +214,12 @@ def synthesize(text, wav_path, engine=None):
 
 
 def pitch_semitones():
-    """Pitch adjustment in semitones; negative deepens the voice."""
+    """GUI pitch setting, with the environment variable as a fallback."""
+    configured = _settings().value("tts/piper/pitch", None)
+    raw = configured if configured is not None else os.environ.get("REFRAIN_PITCH_SEMITONES", "-2")
     try:
-        return float(os.environ.get("REFRAIN_PITCH_SEMITONES", "-2"))
-    except ValueError:
+        return float(raw)
+    except (TypeError, ValueError):
         return -2.0
 
 

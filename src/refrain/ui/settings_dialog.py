@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..scrobbler import validate_token
+from ..tts import available_piper_voices, current_piper_voice, pitch_semitones
 
 
 class SettingsDialog(QDialog):
@@ -75,6 +77,24 @@ class SettingsDialog(QDialog):
         self.engine.currentIndexChanged.connect(self._update_reverb_fields)
         form.addRow("Engine", self.engine)
 
+        self._piper_voices = available_piper_voices()
+        self.piper_voice = QComboBox()
+        self.piper_voice.addItems(self._piper_voices or ["No Piper voices installed"])
+        current_voice = settings.value("tts/piper/voice", "") or current_piper_voice()
+        self.piper_voice.setCurrentIndex(max(0, self.piper_voice.findText(current_voice)))
+        form.addRow("Piper voice", self.piper_voice)
+
+        self.pitch = QDoubleSpinBox()
+        self.pitch.setRange(-12.0, 12.0)
+        self.pitch.setDecimals(1)
+        self.pitch.setSingleStep(1.0)
+        self.pitch.setSuffix(" semitones")
+        configured_pitch = settings.value("tts/piper/pitch", None)
+        self.pitch.setValue(
+            float(configured_pitch) if configured_pitch is not None else pitch_semitones()
+        )
+        form.addRow("Piper pitch", self.pitch)
+
         reference_row = QHBoxLayout()
         self.reference = QLineEdit(settings.value("tts/reverb/reference", ""))
         self.reference.setPlaceholderText(
@@ -114,10 +134,13 @@ class SettingsDialog(QDialog):
         return group
 
     def _update_reverb_fields(self):
+        engine = self.engine.currentData()
         # Reference clip, transcript and model quality only apply to Reverb.
-        enabled = self.engine.currentData() in ("auto", "reverb")
         for widget in (self.reference, self.browse_button, self.transcript, self.variant):
-            widget.setEnabled(enabled)
+            widget.setEnabled(engine in ("auto", "reverb"))
+        piper_enabled = engine in ("auto", "piper")
+        self.piper_voice.setEnabled(piper_enabled and bool(self._piper_voices))
+        self.pitch.setEnabled(piper_enabled)
 
     def _browse_reference(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -152,6 +175,9 @@ class SettingsDialog(QDialog):
 
     def _save_voice_settings(self):
         self.settings.setValue("tts/engine", self.engine.currentData())
+        if self._piper_voices:
+            self.settings.setValue("tts/piper/voice", self.piper_voice.currentText())
+        self.settings.setValue("tts/piper/pitch", self.pitch.value())
         self.settings.setValue("tts/reverb/reference", self.reference.text().strip())
         self.settings.setValue("tts/reverb/transcript", self.transcript.toPlainText().strip())
         self.settings.setValue("tts/reverb/variant", self.variant.currentData())
