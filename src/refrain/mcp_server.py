@@ -242,35 +242,28 @@ def play_file(path: str) -> str:
 @server.tool()
 def announce(text: str, duck: bool = True) -> str:
     """Speak a short message over the speakers (DJ-style interjection).
-    Uses the configured voice (Reverb clone, Piper fallback). The music
-    volume is ducked under the announcement and restored afterwards."""
-    import threading
-
-    from .tts import play_wav, synthesize_announcement
+    Uses the configured voice. The running app ducks the music and restores
+    the previous volume afterwards."""
+    from .tts import synthesize_announcement
 
     try:
         engine, wav, duration = synthesize_announcement(text)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
-    original_volume = None
-    if duck:
-        try:
-            original_volume = _mpris_get("Volume")
-            _mpris_set("Volume", "d", min(original_volume, 0.25))
-        except Exception:
-            original_volume = None
-    play_wav(wav)
+    from .control import send_command
 
-    if original_volume is not None:
-
-        def restore():
-            try:
-                _mpris_set("Volume", "d", original_volume)
-            except Exception as exc:
-                log.warning("Could not restore volume: %s", exc)
-
-        threading.Timer(duration + 0.5, restore).start()
+    try:
+        send_command(
+            {
+                "action": "play_announcement",
+                "wav": wav,
+                "duration": duration,
+                "duck": duck,
+            }
+        )
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
 
 

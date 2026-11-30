@@ -72,7 +72,9 @@ In Refrain, open **Settings > DJ Voice**:
 
 WAV is the native reference format. MP3, M4A, AAC, FLAC, Ogg, and Opus clips are converted automatically with ffmpeg.
 
-The first run downloads the Reverb model weights from Hugging Face, so internet access is required once. Later announcements run locally. Reverb's code is Apache 2.0. Its weights are CC BY-NC 4.0 and are not licensed for commercial use.
+The first run downloads the Reverb model weights from Hugging Face, so internet access is required once. Later announcements run locally. Test Voice reports downloading and loading as separate phases. Reverb's code is Apache 2.0. Its weights are CC BY-NC 4.0 and are not licensed for commercial use.
+
+When **Reverb-TTS voice clone** is selected explicitly, a Reverb failure is shown instead of silently switching to Piper. **Auto** mode retains the fallback behavior.
 
 ### Piper
 

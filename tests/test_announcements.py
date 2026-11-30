@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from refrain.ui import main_window
 from refrain.ui.main_window import MainWindow
 
 
@@ -48,3 +49,55 @@ def test_clear_announcements_by_track_and_all():
     MainWindow._clear_queued_announcements(window)
     assert window._pending_announcements == {}
     assert window._announcement_backlog == []
+
+
+def test_immediate_announcement_restores_volume_in_app(monkeypatch):
+    class Volume:
+        def __init__(self):
+            self.current = 100
+
+        def value(self):
+            return self.current
+
+        def setValue(self, value):
+            self.current = value
+
+    class ReadyWindow(DummyWindow):
+        def __init__(self):
+            super().__init__()
+            self._announcement_active = False
+            self._announcement_restore_volume = None
+            self.volume = Volume()
+
+        def _start_next_queued_announcement(self):
+            MainWindow._start_next_queued_announcement(self)
+
+        def _on_announcement_ready(self, wav, duration, duck):
+            MainWindow._on_announcement_ready(self, wav, duration, duck)
+
+        def _finish_queued_announcement(self):
+            MainWindow._finish_queued_announcement(self)
+
+    callbacks = []
+    monkeypatch.setattr(main_window, "play_wav", lambda wav: None)
+    monkeypatch.setattr(
+        main_window.QTimer,
+        "singleShot",
+        lambda milliseconds, callback: callbacks.append(callback),
+    )
+    window = ReadyWindow()
+
+    MainWindow._on_control_command(
+        window,
+        {
+            "action": "play_announcement",
+            "wav": "/tmp/announcement.wav",
+            "duration": 1.0,
+            "duck": True,
+        },
+    )
+    assert window.volume.value() == 25
+
+    callbacks.pop()()
+    assert window.volume.value() == 100
+    assert not window._announcement_active

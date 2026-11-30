@@ -2,7 +2,7 @@
 
 import json
 
-from refrain import control, mcp_server
+from refrain import control, mcp_server, tts
 
 
 class FakeLibrary:
@@ -69,4 +69,31 @@ def test_native_announcement_queue_commands(monkeypatch):
         {"action": "queue_announcement", "text": "Next up", "track_id": 1, "duck": True},
         {"action": "clear_announcements", "track_id": 1},
         {"action": "clear_announcements", "track_id": None},
+    ]
+
+
+def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        tts,
+        "synthesize_announcement",
+        lambda text: ("reverb", "/tmp/announcement.wav", 1.25),
+    )
+    monkeypatch.setattr(control, "send_command", sent.append)
+    monkeypatch.setattr(
+        tts,
+        "play_wav",
+        lambda wav: (_ for _ in ()).throw(AssertionError("MCP must not own playback")),
+    )
+
+    result = json.loads(mcp_server.announce("Use app playback"))
+
+    assert result == {"announced": "Use app playback", "engine": "reverb", "duration_s": 1.25}
+    assert sent == [
+        {
+            "action": "play_announcement",
+            "wav": "/tmp/announcement.wav",
+            "duration": 1.25,
+            "duck": True,
+        }
     ]

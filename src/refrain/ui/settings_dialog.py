@@ -26,6 +26,7 @@ from ..tts import available_piper_voices, current_piper_voice, pitch_semitones
 
 class SettingsDialog(QDialog):
     validated = Signal(bool, str)
+    voice_status = Signal(str)
     voice_tested = Signal(str)
 
     def __init__(self, settings, parent=None):
@@ -66,6 +67,7 @@ class SettingsDialog(QDialog):
         settings = self.settings
         group = QGroupBox("DJ Voice (announcements)")
         form = QFormLayout(group)
+        self.voice_form = form
 
         self.engine = QComboBox()
         self.engine.addItem("Auto (Reverb if configured, else Piper)", "auto")
@@ -95,16 +97,16 @@ class SettingsDialog(QDialog):
         )
         form.addRow("Piper pitch", self.pitch)
 
-        reference_row = QHBoxLayout()
+        self.reference_row = QHBoxLayout()
         self.reference = QLineEdit(settings.value("tts/reverb/reference", ""))
         self.reference.setPlaceholderText(
             "WAV, 3-10 seconds (other formats converted automatically)"
         )
         self.browse_button = QPushButton("Browse…")
         self.browse_button.clicked.connect(self._browse_reference)
-        reference_row.addWidget(self.reference, 1)
-        reference_row.addWidget(self.browse_button)
-        form.addRow("Reference clip", reference_row)
+        self.reference_row.addWidget(self.reference, 1)
+        self.reference_row.addWidget(self.browse_button)
+        form.addRow("Reference clip", self.reference_row)
 
         self.transcript = QPlainTextEdit(settings.value("tts/reverb/transcript", ""))
         self.transcript.setPlaceholderText("Exact Transcript of audio.")
@@ -129,18 +131,21 @@ class SettingsDialog(QDialog):
         self.test_result = QLabel("")
         self.test_result.setWordWrap(True)
         form.addRow(self.test_button, self.test_result)
+        self.voice_status.connect(self.test_result.setText)
         self.voice_tested.connect(self._voice_tested)
         self._update_reverb_fields()
         return group
 
     def _update_reverb_fields(self):
         engine = self.engine.currentData()
-        # Reference clip, transcript and model quality only apply to Reverb.
-        for widget in (self.reference, self.browse_button, self.transcript, self.variant):
-            widget.setEnabled(engine in ("auto", "reverb"))
-        piper_enabled = engine in ("auto", "piper")
-        self.piper_voice.setEnabled(piper_enabled and bool(self._piper_voices))
-        self.pitch.setEnabled(piper_enabled)
+        reverb_visible = engine in ("auto", "reverb")
+        piper_visible = engine in ("auto", "piper")
+        for field in (self.reference_row, self.transcript, self.variant):
+            self.voice_form.setRowVisible(field, reverb_visible)
+        for field in (self.piper_voice, self.pitch):
+            self.voice_form.setRowVisible(field, piper_visible)
+        self.piper_voice.setEnabled(piper_visible and bool(self._piper_voices))
+        self.pitch.setEnabled(piper_visible)
 
     def _browse_reference(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -156,14 +161,17 @@ class SettingsDialog(QDialog):
         # Persist first so the synthesis reads the values on screen.
         self._save_voice_settings()
         self.test_button.setEnabled(False)
-        self.test_result.setText("Generating (first run downloads/loads the model)…")
+        self.test_result.setText("Preparing voice test…")
 
         def work():
             try:
                 from ..tts import speak
 
-                engine = speak("This is your Refrain DJ voice. Enjoy the music.")
-                self.voice_tested.emit(f"Played with engine: {engine}")
+                engine = speak(
+                    "This is your Refrain DJ voice. Enjoy the music.",
+                    status=self.voice_status.emit,
+                )
+                self.voice_tested.emit(f"Playing with engine: {engine}")
             except Exception as exc:
                 self.voice_tested.emit(f"Failed: {exc}")
 

@@ -4,6 +4,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from refrain import tts
 
 
@@ -63,3 +65,80 @@ def test_piper_reloads_when_gui_voice_changes(monkeypatch, tmp_path):
     assert tts._load_piper() == "en_US-ryan-high"
     settings.values["tts/piper/voice"] = "en_US-joe-medium"
     assert tts._load_piper() == "en_US-joe-medium"
+
+
+def test_explicit_reverb_failure_never_uses_piper(monkeypatch, tmp_path):
+    settings = FakeSettings({"tts/engine": "reverb"})
+    monkeypatch.setattr(tts, "_settings", lambda: settings)
+    monkeypatch.setattr(tts, "piper_available", lambda: True)
+    monkeypatch.setattr(
+        tts,
+        "_reverb_synthesize",
+        lambda text, path, status=None: (_ for _ in ()).throw(RuntimeError("CUDA out of memory")),
+    )
+    piper_called = []
+    monkeypatch.setattr(tts, "_piper_synthesize", lambda text, path: piper_called.append(text))
+
+    with pytest.raises(RuntimeError, match="Reverb-TTS"):
+        tts.synthesize("Use the selected voice", str(tmp_path / "voice.wav"))
+    assert piper_called == []
+
+
+def test_auto_reverb_failure_still_falls_back(monkeypatch, tmp_path):
+    settings = FakeSettings({"tts/engine": "auto", "tts/reverb/reference": "ref.wav"})
+    settings.values["tts/reverb/transcript"] = "reference words"
+    monkeypatch.setattr(tts, "_settings", lambda: settings)
+    monkeypatch.setattr(tts, "piper_available", lambda: True)
+    monkeypatch.setattr(
+        tts,
+        "_reverb_synthesize",
+        lambda text, path, status=None: (_ for _ in ()).throw(RuntimeError("CUDA out of memory")),
+    )
+    monkeypatch.setattr(tts, "_piper_synthesize", lambda text, path: Path(path).touch())
+
+    assert tts.synthesize("Fallback is allowed", str(tmp_path / "voice.wav")) == "piper"
+
+
+def test_reverb_download_and_cached_status_are_distinct(monkeypatch):
+    import huggingface_hub
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    def missing_locally(repository, **options):
+        if options.get("local_files_only"):
+            raise LocalEntryNotFoundError("not cached")
+        return "/tmp/downloaded-model"
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", missing_locally)
+    statuses = []
+    assert tts._reverb_snapshot("repo", "v1", None, "Reverb-TTS model", statuses.append)
+    assert statuses == ["Downloading Reverb-TTS model…"]
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda repo, **options: "/tmp/model")
+    statuses = []
+    assert tts._reverb_snapshot("repo", "v1", None, "Reverb-TTS model", statuses.append)
+    assert statuses == []
+
+
+def test_successful_reverb_model_load_is_cached(monkeypatch):
+    settings = FakeSettings({"tts/reverb/variant": "fp16"})
+    monkeypatch.setattr(tts, "_settings", lambda: settings)
+    monkeypatch.setattr(tts, "_reverb_tts", None)
+    monkeypatch.setattr(tts, "_reverb_model_key", None)
+    monkeypatch.setattr(tts, "_reverb_snapshot", lambda *args: "/tmp/model")
+    loads = []
+    model = object()
+    fake_tts = SimpleNamespace(
+        from_pretrained=lambda *args, **kwargs: loads.append((args, kwargs)) or model
+    )
+    monkeypatch.setitem(sys.modules, "reverb_tts", SimpleNamespace(TTS=fake_tts))
+    monkeypatch.setitem(
+        sys.modules,
+        "reverb_tts.tts",
+        SimpleNamespace(CODEC="codec", CODEC_REVISION="v1", REPOSITORY="repo", REVISION="v1"),
+    )
+    statuses = []
+
+    assert tts._load_reverb(status=statuses.append) is model
+    assert tts._load_reverb(status=statuses.append) is model
+    assert len(loads) == 1
+    assert statuses == ["Loading Reverb-TTS model…"]

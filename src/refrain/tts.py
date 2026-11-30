@@ -118,18 +118,61 @@ def _piper_synthesize(text, wav_path):
 # ---------------------------------------------------------------------- reverb
 
 _reverb_tts = None
+_reverb_model_key = None
 _reverb_voice = None
 _reverb_voice_key = None
 
 
-def _load_reverb():
-    global _reverb_tts
-    if _reverb_tts is None:
-        from reverb_tts import TTS
+def _report_status(callback, message):
+    if callback is not None:
+        callback(message)
 
-        variant = reverb_config()["variant"]
-        log.info("Loading Reverb-TTS weights (%s)", variant)
-        _reverb_tts = TTS.from_pretrained(variant=variant)
+
+def _reverb_snapshot(repository, revision, patterns, description, status):
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    options = {"revision": revision, "allow_patterns": patterns}
+    try:
+        return snapshot_download(repository, **options, local_files_only=True)
+    except LocalEntryNotFoundError:
+        _report_status(status, f"Downloading {description}…")
+        return snapshot_download(repository, **options)
+
+
+def _load_reverb(status=None):
+    global _reverb_tts, _reverb_model_key, _reverb_voice, _reverb_voice_key
+    variant = reverb_config()["variant"]
+    if _reverb_tts is not None and _reverb_model_key == variant:
+        return _reverb_tts
+
+    from reverb_tts import TTS
+    from reverb_tts.tts import CODEC, CODEC_REVISION, REPOSITORY, REVISION
+
+    patterns = [
+        f"model/safetensors/{variant}/*",
+        "model/tokenizer*",
+        "model/chat_template.jinja",
+    ]
+    model_path = _reverb_snapshot(REPOSITORY, REVISION, patterns, "Reverb-TTS model", status)
+    codec_path = _reverb_snapshot(CODEC, CODEC_REVISION, None, "Reverb-TTS audio codec", status)
+    if _reverb_tts is not None:
+        _reverb_tts = None
+        _reverb_voice = None
+        _reverb_voice_key = None
+        import gc
+
+        gc.collect()
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    _report_status(status, "Loading Reverb-TTS model…")
+    log.info("Loading Reverb-TTS weights (%s)", variant)
+    _reverb_tts = TTS.from_pretrained(model_path, variant=variant, codec=codec_path)
+    _reverb_model_key = variant
+    _reverb_voice = None
+    _reverb_voice_key = None
     return _reverb_tts
 
 
@@ -178,11 +221,13 @@ def _reverb_cloned_voice(tts):
     return _reverb_voice
 
 
-def _reverb_synthesize(text, wav_path):
+def _reverb_synthesize(text, wav_path, status=None):
     import soundfile as sf
 
-    tts = _load_reverb()
+    tts = _load_reverb(status=status)
+    _report_status(status, "Preparing Reverb-TTS reference voice…")
     voice = _reverb_cloned_voice(tts)
+    _report_status(status, "Generating speech with Reverb-TTS…")
     audio = tts.generate(text, voice, reverb_config()["language"])
     sf.write(wav_path, audio, tts.sample_rate)
 
@@ -190,24 +235,40 @@ def _reverb_synthesize(text, wav_path):
 # ---------------------------------------------------------------------- synthesis
 
 
-def synthesize(text, wav_path, engine=None):
+def _explicit_reverb_error(exc):
+    detail = str(exc)
+    if "cuda" in detail.lower():
+        return RuntimeError(
+            "Reverb-TTS could not use the GPU. Check GPU availability and free memory, "
+            "then try again. Refrain did not switch to Piper."
+        )
+    return RuntimeError(f"Reverb-TTS failed: {detail}. Refrain did not switch to Piper.")
+
+
+def synthesize(text, wav_path, engine=None, status=None):
     """Synthesize *text* into *wav_path*. Returns the engine actually used."""
     text = text[:500]
-    engine = engine or engine_choice()
+    requested = engine or engine_choice()
+    engine = requested
     if engine == "auto":
         engine = "reverb" if reverb_configured() else "piper"
     if engine == "reverb":
         try:
-            _reverb_synthesize(text, wav_path)
+            _reverb_synthesize(text, wav_path, status=status)
             return "reverb"
         except Exception as exc:
+            if requested != "auto":
+                log.warning("Reverb synthesis failed: %s", exc)
+                raise _explicit_reverb_error(exc) from exc
             log.warning("Reverb synthesis failed, falling back to Piper: %s", exc)
             engine = "piper"
     if engine == "piper" and piper_available():
+        _report_status(status, "Generating speech with Piper…")
         _piper_synthesize(text, wav_path)
         return "piper"
     espeak = shutil.which("espeak-ng") or shutil.which("espeak")
     if espeak:
+        _report_status(status, "Generating speech with espeak-ng…")
         subprocess.run([espeak, "-w", wav_path, text], check=True)
         return "espeak"
     raise RuntimeError("No TTS engine available. Configure Reverb or install Piper/espeak-ng.")
@@ -251,13 +312,13 @@ def _apply_pitch(wav_path, semitones):
     os.replace(shifted, wav_path)
 
 
-def synthesize_announcement(text, engine=None):
+def synthesize_announcement(text, engine=None, status=None):
     """Synthesize and return (engine, wav_path, duration_seconds)."""
     import soundfile as sf
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         wav = tmp.name
-    used = synthesize(text, wav, engine=engine)
+    used = synthesize(text, wav, engine=engine, status=status)
     # Cloned voices should stay natural; pitch tweak is for Piper/espeak.
     if used != "reverb":
         _apply_pitch(wav, pitch_semitones())
@@ -292,8 +353,9 @@ def play_wav(wav, volume=90):
     )
 
 
-def speak(text, engine=None):
+def speak(text, engine=None, status=None):
     """Synthesize and play *text* through PipeWire. Returns the engine used."""
-    used, wav, _duration = synthesize_announcement(text, engine=engine)
+    used, wav, _duration = synthesize_announcement(text, engine=engine, status=status)
+    _report_status(status, "Playing voice test…")
     play_wav(wav)
     return used

@@ -667,6 +667,16 @@ class MainWindow(QMainWindow):
                 self._pending_announcements.setdefault(track_id, []).append(item)
         elif action == "clear_announcements":
             self._clear_queued_announcements(command.get("track_id"))
+        elif action == "play_announcement":
+            self._announcement_backlog.append(
+                {
+                    "track_id": None,
+                    "wav": command.get("wav", ""),
+                    "duration": command.get("duration", 0.0),
+                    "duck": command.get("duck", True),
+                }
+            )
+            self._start_next_queued_announcement()
         elif action == "play_playlist":
             playlist_id = command.get("playlist_id")
             tracks = self.library.playlist_tracks(playlist_id)
@@ -801,6 +811,9 @@ class MainWindow(QMainWindow):
             return
         item = self._announcement_backlog.pop(0)
         self._announcement_active = True
+        if "wav" in item:
+            self._on_announcement_ready(item["wav"], item["duration"], item["duck"])
+            return
 
         def work():
             try:
