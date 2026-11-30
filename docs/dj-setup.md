@@ -65,8 +65,8 @@ Install the engine:
 In Refrain, open **Settings > DJ Voice**:
 
 1. Set **Engine** to **Auto** or **Reverb-TTS voice clone**.
-2. Choose a clear approx. 10 second reference clip.
-3. Enter the exact words spoken in that clip in **Transcript**. Do not add or omit words. A mismatch produces garbled speech.
+2. Choose approximately 10 seconds of clear reference audio.
+3. Manually type its exact transcript in **Transcript**. Do not add or omit words. A mismatch produces garbled speech.
 4. Select a model quality: int4 is fastest, int8 is the recommended default, fp16 is slower, and fp32 is slowest with the highest quality.
 5. Save, then click **Test Voice**.
 
@@ -178,7 +178,7 @@ With Refrain running, ask your agent to:
 
 To start music, the agent should use `play_playlist` or `play_tracks`. `playback_control play` only resumes the existing queue.
 
-For an immediate announcement between songs, the agent can call `wait_for_track_end`, then `announce`. The announcement ducks music to 25 percent then restores the previous volume afterward.
+For an announcement timed to the gap between songs, the agent can call `wait_for_track_end`, then `announce`. The announcement ducks music to 25 percent then restores the previous volume afterward.
 
 ## Native queued announcements
 
@@ -188,7 +188,7 @@ For planned track-start announcements, the agent should use `queue_announcement`
 2. Call `queue_announcement` with the announcement text and track ID.
 3. When that track next starts, Refrain speaks the announcement automatically, ducks the music, and restores the volume.
 
-Each queued announcement is one-shot. Queue it again if it should play on a replay. Multiple announcements for the same track play in order. Skipping a track does not play its announcement over a different track.
+Each queued announcement plays once. Queue it again if it should play on a replay. Multiple announcements for the same track play in order. Skipping a track does not play its announcement over a different track.
 
 Use `clear_announcements` to cancel all waiting announcements, or pass a track ID to clear only that track. Clearing does not interrupt an announcement already playing. The queue is in-memory and is lost when Refrain exits.
 
