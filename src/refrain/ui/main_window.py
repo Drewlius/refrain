@@ -2,6 +2,7 @@
 
 import logging
 import random
+import threading
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThread,
+    QTimer,
     Signal,
 )
 from PySide6.QtWidgets import (
@@ -49,6 +51,7 @@ from ..library import Track
 from ..scrobbler import Scrobbler, qualifies_for_scrobble
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
+from ..tts import play_wav, synthesize_announcement
 from .covers import cover_icon, cover_pixmap
 from .eq_dialog import EqualizerDialog
 from .settings_dialog import SettingsDialog
@@ -151,6 +154,7 @@ class _Bridge(QObject):
 
     player_event = Signal(str, object)
     mpris_action = Signal(str, object)
+    announcement_ready = Signal(str, float, bool)
 
 
 class MainWindow(QMainWindow):
@@ -170,6 +174,10 @@ class MainWindow(QMainWindow):
         self._really_quit = False
         self._view_playlist = None  # playlist id when viewing a playlist
         self._play_started = None  # (track, monotonic) for play-history tracking
+        self._pending_announcements = {}
+        self._announcement_backlog = []
+        self._announcement_active = False
+        self._announcement_restore_volume = None
         self.scrobbler = Scrobbler(
             token=self.settings.value("listenbrainz/token", ""),
             enabled=self.settings.value("listenbrainz/enabled", True, type=bool),
@@ -556,6 +564,7 @@ class MainWindow(QMainWindow):
         self._bridge = _Bridge()
         self._bridge.player_event.connect(self._on_player_event)
         self._bridge.mpris_action.connect(self._on_mpris_action)
+        self._bridge.announcement_ready.connect(self._on_announcement_ready)
         self.player.on_event = lambda name, value: self._bridge.player_event.emit(name, value)
         self.scrobbler.on_status = lambda msg: self._bridge.player_event.emit("status", msg)
         self.mpris.callbacks = {
@@ -646,6 +655,18 @@ class MainWindow(QMainWindow):
         action = command.get("action")
         if action == "refresh_playlists":
             self.refresh_playlists()
+        elif action == "queue_announcement":
+            track_id = command.get("track_id")
+            text = command.get("text", "").strip()
+            if track_id is not None and text:
+                item = {
+                    "track_id": track_id,
+                    "text": text,
+                    "duck": command.get("duck", True),
+                }
+                self._pending_announcements.setdefault(track_id, []).append(item)
+        elif action == "clear_announcements":
+            self._clear_queued_announcements(command.get("track_id"))
         elif action == "play_playlist":
             playlist_id = command.get("playlist_id")
             tracks = self.library.playlist_tracks(playlist_id)
@@ -745,6 +766,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.warning(self, APP_NAME, f"Could not play {track.path}:\n{exc}")
             return
+        self._trigger_queued_announcements(track)
         self.title_label.setText(track.title)
         self.artist_label.setText(" · ".join(x for x in (track.artist, track.album) if x))
         self.cover_label.setPixmap(cover_pixmap(track.path, track.album or track.title, 56))
@@ -765,6 +787,59 @@ class MainWindow(QMainWindow):
             return
         track = Track(id=0, path=path, **tags.editable(), duration=tags.duration)
         self.play_track(track, queue=[track])
+
+    # ------------------------------------------------- queued DJ announcements
+
+    def _trigger_queued_announcements(self, track):
+        items = self._pending_announcements.pop(track.id, [])
+        if items:
+            self._announcement_backlog.extend(items)
+            self._start_next_queued_announcement()
+
+    def _start_next_queued_announcement(self):
+        if self._announcement_active or not self._announcement_backlog:
+            return
+        item = self._announcement_backlog.pop(0)
+        self._announcement_active = True
+
+        def work():
+            try:
+                _engine, wav, duration = synthesize_announcement(item["text"])
+            except Exception as exc:
+                log.warning("Queued announcement failed: %s", exc)
+                self._bridge.announcement_ready.emit("", 0.0, False)
+                return
+            self._bridge.announcement_ready.emit(wav, duration, item["duck"])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_announcement_ready(self, wav, duration, duck):
+        if not wav:
+            self._announcement_active = False
+            self._start_next_queued_announcement()
+            return
+        if duck:
+            self._announcement_restore_volume = self.volume.value()
+            self.volume.setValue(min(self._announcement_restore_volume, 25))
+        play_wav(wav)
+        QTimer.singleShot(int((duration + 0.5) * 1000), self._finish_queued_announcement)
+
+    def _finish_queued_announcement(self):
+        if self._announcement_restore_volume is not None:
+            self.volume.setValue(self._announcement_restore_volume)
+            self._announcement_restore_volume = None
+        self._announcement_active = False
+        self._start_next_queued_announcement()
+
+    def _clear_queued_announcements(self, track_id=None):
+        if track_id is None:
+            self._pending_announcements.clear()
+            self._announcement_backlog.clear()
+            return
+        self._pending_announcements.pop(track_id, None)
+        self._announcement_backlog = [
+            item for item in self._announcement_backlog if item["track_id"] != track_id
+        ]
 
     def _queue_index(self):
         if self._current is None:

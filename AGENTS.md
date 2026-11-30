@@ -32,6 +32,7 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 - **Reverb-TTS**: transcript must match the reference clip **exactly** (extra words = garbled audio). m4a references are converted to WAV by `_reference_wav` (libsndfile can't read m4a). Weights are CC BY-NC 4.0, code Apache 2.0.
 - **Play counts/scrobbles** use the same qualification rule (half the track or 4 min) in `scrobbler.qualifies_for_scrobble`; recording happens in `MainWindow._record_play`.
 - **Library removal** deletes database rows only, never audio files. `excluded_paths` prevents reimport when requested; confirmation preferences are QSettings keys `library/confirm_remove` and `library/prevent_reimport`. The scanner also rejects image signatures even when an image has an audio extension.
+- **Native DJ queue**: `queue_announcement`/`clear_announcements` go through the control socket. `MainWindow.play_track` triggers one-shot announcements by track ID; synthesis runs on a worker thread, playback/ducking on the Qt thread. No wall-clock scheduling or polling. The queue is in-memory.
 
 ## Conventions
 

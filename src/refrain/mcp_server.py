@@ -21,11 +21,12 @@ server = MCPServer(
         "Control the Refrain music player. Search the local library, create and "
         "edit playlists (the app picks up changes automatically), and control "
         "playback of the running app. Start a playlist with play_playlist "
-        "(playback_control play only resumes the current queue). For DJ-style "
-        "announcements: call wait_for_track_end(lead_time_seconds=5), then "
-        "announce your snippet (music ducks automatically), and let the next "
-        "song start. playback_status tells you what is playing and how long "
-        "is left."
+        "(playback_control play only resumes the current queue). For planned "
+        "track-start DJ announcements, use queue_announcement with a track ID; "
+        "the app triggers it natively on track start. For an immediate gap "
+        "announcement, call wait_for_track_end(lead_time_seconds=5), then "
+        "announce. Music ducks automatically. playback_status tells you what "
+        "is playing and how long is left."
     ),
 )
 
@@ -271,6 +272,40 @@ def announce(text: str, duck: bool = True) -> str:
 
         threading.Timer(duration + 0.5, restore).start()
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
+
+
+@server.tool()
+def queue_announcement(text: str, track_id: int, duck: bool = True) -> str:
+    """Queue a one-shot announcement for the next time a library track starts.
+    Multiple announcements for one track play in order. The announcement is
+    consumed when that track starts; queue it again to replay it. Use
+    search_tracks to find track IDs and clear_announcements to cancel."""
+    if not text.strip():
+        return json.dumps({"error": "Announcement text cannot be empty"})
+    if _lib().get(track_id) is None:
+        return json.dumps({"error": f"Unknown track ID: {track_id}"})
+    from .control import send_command
+
+    try:
+        send_command(
+            {"action": "queue_announcement", "text": text, "track_id": track_id, "duck": duck}
+        )
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    return json.dumps({"queued_for_track": track_id, "text": text, "one_shot": True})
+
+
+@server.tool()
+def clear_announcements(track_id: int | None = None) -> str:
+    """Clear waiting announcements for one track, or all tracks when omitted.
+    Does not interrupt an announcement already playing."""
+    from .control import send_command
+
+    try:
+        send_command({"action": "clear_announcements", "track_id": track_id})
+    except Exception as exc:
+        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    return json.dumps({"cleared": track_id if track_id is not None else "all"})
 
 
 @server.tool()
