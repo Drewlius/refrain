@@ -7,6 +7,4 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
-
-# Licensed stock footage, not for redistribution (kept locally only)
-Transatlantic Radio Broadcast*.m4a
+Transatlantic Radio Broadcast.m4a

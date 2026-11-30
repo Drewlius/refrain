@@ -7,7 +7,6 @@ from . import APP_NAME
 
 
 def _make_icon():
-    """Draw a simple note icon so no binary assets are needed."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 

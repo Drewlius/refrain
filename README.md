@@ -1,90 +1,21 @@
-# Refrain
+# <div align=center>Refrain</div>
+![Refrain hero banner](docs/refrain-hero.png)
+A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local-only DJ. Playback and voice generation run on your machine. Your music stays where it is.
 
-![Refrain hero banner](docs/refrain-hero.webp)
+---
+## <div align=center>Requirements</div>
+The player needs Python 3.11+, mpv, ffmpeg, PyGObject, and PipeWire. DJ nnouncements are optional and additionally need an MCP client plus one speech engine: Reverb-TTS, Piper, or espeak-ng.
 
-A modern, local-first music library and player for Linux, with a built-in MCP
-server that lets your AI agent act as a local-only DJ. No cloud account, no
-remote service. The agent talks to Refrain on your machine and your music never
-leaves it.
-
-## DJ mode (MCP)
-
-This is the fun part. Refrain ships a small MCP server (`refrain-mcp`) that runs
-entirely on your machine. Point an AI agent at it and it can search your
-library, build playlists from what you actually listen to, take over the queue,
-and talk over the music in a cloned voice.
-
-Tools: `search_tracks`, `library_stats`, `list_playlists`, `create_playlist`,
-`add_tracks_to_playlist`, `get_playlist`, `delete_playlist`, `top_tracks`,
-`play_history`, `playback_control`, `play_file`, `play_playlist`, `play_tracks`,
-`playback_status`, `wait_for_track_end`, `announce`.
-
-A few details that matter:
-
-- `play_playlist` and `play_tracks` replace the app's queue through a local
-  control socket. Plain MPRIS Play only resumes what is already queued.
-- `playback_status` reports the current track, position and seconds left.
-- `wait_for_track_end` blocks until the song is about to finish, so an
-  announcement lands in the gap instead of over the vocals.
-- `announce` ducks the music to 25% while speaking, restores the volume after,
-  and plays with no extra mpv window.
-
-### Voices
-
-- **Piper** is the default for new installs and the automatic fallback. The
-  bundled preference is the male `en_US-ryan-high` voice in
-  `~/.local/share/refrain/voices`.
-- **Reverb-TTS** clones a voice from a short clip. Set it up under Settings →
-  DJ Voice with a 3–10 second reference clip and its transcript, then pick a
-  quality: int4 (fast), int8 (normal), fp16 (slow), fp32 (slowest). Non-WAV
-  clips (m4a, aac, etc.) are converted to WAV automatically with ffmpeg. The
-  transcript must contain *exactly* the words spoken in the clip, no more and
-  no less. A mismatch produces garbled audio.
-- **espeak-ng** is the last resort if neither of the above is available.
-- `REFRAIN_VOICE=<name>` picks another Piper voice. `REFRAIN_PITCH_SEMITONES`
-  adjusts its pitch (default -2, set 0 to disable). Neither affects Reverb
-  clones.
-- For a fun example voice, try a few seconds of an old radio broadcast, e.g.
-  https://www.youtube.com/watch?v=E5M8NtRkBs0 (reference audio is not bundled;
-  respect the source's license).
-- License note: Reverb's code is Apache 2.0 and its weights are CC BY-NC 4.0
-  (non-commercial, attribution: Software Mansion AI Labs). Publishing this app,
-  including on GitHub, is fine. Commercial use of the weights is not.
-
-### MCP client config
-
-```json
-{
-  "mcp": {
-    "refrain": {
-      "type": "local",
-      "command": ["/path/to/refrain/.venv/bin/refrain-mcp"]
-    }
-  }
-}
-```
-
-The app polls the database every few seconds, so playlists an AI creates appear
-in the sidebar on their own.
-
-## Requirements
-
-| Feature | Requires |
-| --- | --- |
-| Playing and importing music | Python 3.11+, mpv, ffmpeg |
-| Media keys, KDE/GNOME media panel | PyGObject (system package) |
-| DJ announcements | MCP server + agent config, and Piper, Reverb-TTS, or espeak-ng |
-
-Everything past the first row is optional. Skip the DJ extras and the player
-works normally, just without announcements. PipeWire is the default output;
-change `audio_output` in `player.py` to use another mpv output.
+Ubuntu 22.04 ships Python 3.10 and needs a newer Python before installation.
 
 <details>
 <summary>Debian / Ubuntu</summary>
 
 ```sh
-sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg espeak-ng
+sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg
 ```
+
+Standard Ubuntu Desktop already includes PipeWire and WirePlumber. Minimal installations may also need `pipewire` and `wireplumber`.
 
 </details>
 
@@ -92,92 +23,187 @@ sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg espe
 <summary>Arch Linux</summary>
 
 ```sh
-sudo pacman -S python python-gobject mpv ffmpeg espeak-ng
+sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber
 ```
 
 </details>
 
-## Features
-
-- **Formats:** mp3, m4a/aac, flac, ogg/vorbis, opus, wav (decoded by mpv/ffmpeg).
-- **Library:** import folders without copying anything. A SQLite database
-  (`~/.local/share/refrain/library.db`) points at your files where they live.
-  Rescans are incremental. There is no way to remove a track from the library
-  yet; that is coming next.
-- **Playback:** mpv sends audio through PipeWire to your output device.
-- **Shuffle and repeat:** shuffle on or off, repeat off, all, or one.
-- **Equalizer:** 10 bands (31 Hz to 16 kHz) plus preamp, presets, live apply,
-  settings persisted. Runs in ffmpeg's filter graph inside mpv.
-- **Tag editor:** change title, artist, album, album artist, genre, year and
-  track number. Refrain writes to a temporary copy, checks the result, then
-  swaps it in, so a failed write leaves your original file exactly as it was.
-  Scanning never modifies files.
-- **Built-in desktop integration:** KDE/GNOME media module support for
-  controlling playback, and system tray integration so you can close the
-  window without ending playback. Media keys work too (MPRIS2,
-  `org.mpris.MediaPlayer2.refrain`).
-- **Theming:** follows your desktop light/dark theme, or pick one of the custom
-  themes: Refrain Dark, Refrain Light, Catppuccin Mocha, Nord.
-- **Optional ListenBrainz scrobbling:** turn it on in Settings with a token
-  from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits
-  playing-now and completed listens (half the track or 4 minutes, whichever
-  comes first) without blocking the UI.
-- **Custom playlists:** create your own, or connect the MCP to your agent and
-  ask the agent to create a playlist for you and optionally be your personal DJ.
-- **Play history:** for your own curiosity, and to help your agent DJ curate
-  playlists that suit you. A Plays column shows counts per track, with
-  last-played time in the tooltip.
-
-## Install / run
-
+---
+### <div align=center>Install / run</div>
 ```sh
-git clone <repo-url> refrain
+git clone https://github.com/Drewlius/refrain.git
 cd refrain
-python3 -m venv .venv
-# PyGObject comes from the system, so enable system site packages:
-sed -i 's/include-system-site-packages = false/include-system-site-packages = true/' .venv/pyvenv.cfg
-.venv/bin/pip install -e '.[gui,mcp]'
+./install.sh
 .venv/bin/refrain
 ```
 
-DJ announcements need all three pieces: the MCP server (already installed
-above), the agent config from [MCP client config](#mcp-client-config), and at
-least one voice engine. Without the agent connection nothing will speak:
+The clone command uses Git only to download the repository. It is not needed after installation. The installer creates and configures `.venv`, installs the
+player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
+
+To install the engine choose one of:
 
 ```sh
-.venv/bin/pip install -e '.[tts]'      # Piper
-.venv/bin/pip install -e '.[reverb]'   # Reverb-TTS voice cloning
+./install.sh --with-piper
+./install.sh --with-reverb
 ```
 
-Optional launcher integration:
+- You can also combine both options. `--with-piper` also downloads a default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high).
+- If PipeWire was just installed, log out and back in, then check `wpctl status` before playing music.
 
+On first launch, choose **Add Folder** and import your music. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your
+files where they already exist.
+
+#### Optional launcher integration:
 ```sh
 mkdir -p ~/.local/share/applications
 sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
   > ~/.local/share/applications/refrain.desktop
 ```
 
-## Tests
+---
+## <div align=center> DJ mode</div>
+This is the fun part. Refrain ships a local MCP server (`refrain-mcp`). An AI agent can search your library, create playlists from your listening habits, control the queue, and speak DJ announcements with a Text-To-Speech voice.
+
+See [the complete DJ setup guide](docs/dj-setup.md) for voice installation, agent configuration, testing, and troubleshooting.
+
+The agent starts `refrain-mcp` automatically over stdio.
+
+### MCP configuration
+An easy way to set up for OpenCode is:
 
 ```sh
+opencode mcp add refrain -- /absolute/path/to/refrain/.venv/bin/refrain-mcp
+```
+
+Add `--global` before the `--` to make Refrain available in every project. You can also merge this into `opencode.jsonc`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "refrain": {
+        "type": "local",
+        "command": ["/absolute/path/to/refrain/.venv/bin/refrain-mcp"],
+        "disabled": false
+      }
+    }
+  }
+}
+```
+
+OpenCode reloads configuration changes automatically. Run `/reload` or `opencode reload` if needed, then check `opencode mcp list` for a connected status.
+
+You may need to manually edit the MCP configuration if you have a non-OpenCode agent. Register the same executable as a local stdio server.
+
+---
+### <div align=center>Voices</div>
+
+#### Reverb-TTS (Recommended)
+Install with `./install.sh --with-reverb`, then open **Settings > DJ Voice**.
+Supply approximately 10 seconds of clear reference audio, then manually type
+its exact transcript. Choose a model quality. int8 is recommended; use fp32 for
+best quality. Save, then click **Test Voice**.
+
+- Non-WAV clips are converted automatically with ffmpeg.
+- The first run downloads model weights from Hugging Face, later announcements run locally.
+
+#### Piper
+Install with `./install.sh --with-piper`. Our default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high).Choose any installed voice and adjust pitch in **Settings > DJ Voice**.
+
+#### espeak-ng (last resort)
+Install the `espeak-ng` system package as a fallback. It works without a Python speech package but sounds robotic.
+
+---
+### MCP Tools
+```text
+search_tracks          library_stats         list_playlists
+create_playlist        add_tracks_to_playlist get_playlist
+delete_playlist        top_tracks            play_history
+playback_control       play_file             play_playlist
+play_tracks            playback_status       wait_for_track_end
+announce               queue_announcement    clear_announcements
+```
+
+#### Notes
+- `play_playlist` and `play_tracks` replace the app's queue. `playback_control play` only resumes the existing queue.
+- `queue_announcement` schedules a single announcement for a track ID. The app triggers it natively when that track next starts. Multiple announcements for one track play in order, and skipping a track cannot fire its announcement over another track.
+- `clear_announcements` cancels waiting announcements for one track or the whole queue. The native queue is in-memory and clears when Refrain exits.
+- For an announcement timed to the gap between songs, call `wait_for_track_end`, then `announce`.
+- Both the `announce` and `queue_announcement` duck music to 25 percent and restore the previous volume afterward without opening an mpv window.
+
+---
+## <div align=center>Features</div>
+
+### Format Support
+- **Extensions:** `.mp3`, `.m4a/aac`, `.mp4`, `.flac`, `.ogg/.vorbis`, `.oga`, `.opus`, and `.wav`.
+
+### Library
+Import folders without copying anything. The SQLite database links to your files where they already exist. Right-click a track and choose **Remove from Library** to remove its database entry without deleting the audio file. You can also prevent that track from being imported again during rescans.
+
+### Playback
+**MPV** sends audio through PipeWire to your output device.
+- **Shuffle and repeat:** shuffle on or off, repeat off, all, or one.
+- **Equalizer:** 10 bands from 31 Hz to 16 kHz plus preamp, presets, live apply, and persistent settings. The filter chain runs inside mpv.
+- **Custom playlists:** create your own, or ask your agent to build them and act as your DJ.
+- **Play history:** qualified listens update the Plays column and help your agent curate playlists around what you actually listen to.
+
+### Tag editor
+**Editable Tags:** `title`, `artist`, `album`, `album artist`, `genre`, `year`, and `track number`.
+- **Implementation:** Refrain writes to a temporary copy, verifies it, then swaps it in. A failed write leaves the original file untouched.
+
+### Built-in Desktop Integration
+**KDE/GNOME** media module support, keyboard media key support, and system tray integration so you can close the window without ending playback.
+
+### Theming
+**Theme** can follow your desktop light/dark theme, or you can choose:
+- `Refrain Dark`, `Refrain Light`, `Catppuccin Mocha`, or `Nord`.
+
+### Optional ListenBrainz scrobbling
+**ListenBrainz Scrobbling** can be enabled in Settings with a token from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits playing-now and completed listens after half the track or 4 minutes, whichever comes first.
+
+---
+## <div align=center>Tests</div>
+Install the development dependencies and run pytest:
+
+```sh
+./install.sh --dev
 .venv/bin/python -m pytest
 ```
 
-Tests generate real audio files with ffmpeg and play them through mpv's null
-output, so all formats and the EQ chain are exercised without needing speakers.
+- Tests generate real audio files with ffmpeg and play them through MPV's null output, so playback and the EQ chain are tested without firing through your speakers.
+- Pytest prints assertion failures and captured errors. Use `-vv` for more detail or `--log-cli-level=INFO` for live logs.
 
-## Layout
+---
+## <div align=center>Layout</div>
+```Directory you cloned into
+./refrain/
+  install.sh           first-run installer and dependency verification
+  src/refrain/
+    library.py         SQLite library, scanner, removals, and play history
+    tags.py            tag reading and verified tag writes
+    player.py          mpv playback engine with PipeWire output
+    eq.py              10-band EQ and preamp filter-chain builder
+    mpris.py           MPRIS2 D-Bus service
+    control.py         local Unix socket for queue and refresh commands
+    tts.py             Piper, Reverb, and espeak announcements
+    mcp_server.py      MCP tools for library, playlists, playback, and DJ tools
+    theme.py           palettes, QSS, and system light/dark detection
+    ui/                main window, dialogs, and native announcement playback
+  docs/dj-setup.md     complete DJ and MCP setup guide
+```
 
+---
+## License
+Refrain's code is available under the [MIT License](LICENSE). Dependencies and voice models keep their own licenses. In particular, Reverb-TTS weights are CC BY-NC 4.0 and cannot be used commercially.
+
+---
+#### <div align=center>Footnotes</div>
+**Feel free to make any contributions to this project. I will review and likely merge them.**
+- Hope you enjoy Refrain and DJ integration.
+
+If you have any issues with setup, open an issue report or email me with the error, your Linux distribution, and your Python version.
+```email
+hello@drewdev.link
 ```
-src/refrain/
-  library.py   SQLite library + folder scanner
-  tags.py      tag reading, verified tag writes
-  player.py    mpv playback engine (PipeWire output)
-  eq.py        10-band EQ + preamp filter-chain builder, presets
-  mpris.py     MPRIS2 D-Bus service (Gio, own thread + main context)
-  control.py   local Unix socket for agent-driven queue control
-  tts.py       Piper / Reverb / espeak announcements
-  mcp_server.py  MCP tools for library, playlists, DJ timing and playback
-  theme.py     palettes and QSS, system light/dark detection
-  ui/          main window, EQ dialog, tag editor
-```
+---
