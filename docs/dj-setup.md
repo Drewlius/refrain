@@ -180,24 +180,27 @@ With Refrain running, ask your agent to:
 
 To start music, the agent should use `play_playlist` or `play_tracks`. `playback_control play` only resumes the existing queue.
 
-For an announcement timed to the gap between songs, the agent can call `wait_for_track_end`, then `announce`. The announcement ducks music to 25 percent then restores the previous volume afterward.
+For a one-off immediate interruption, the agent can call `announce`. Refrain ramps the music down, speaks, then restores the previous volume.
 
 ## Native queued announcements
 
-For planned track-start announcements, the agent should use `queue_announcement` instead of timers or polling:
+For song introductions and track commentary, the agent should use `queue_announcement`. It returns immediately and Refrain handles the timing:
 
-1. Use `search_tracks` to find the track ID.
-2. Call `queue_announcement` with the announcement text and track ID.
-3. When that track next starts, Refrain speaks the announcement automatically, ducks the music, and restores the volume.
+1. Use `search_tracks` or `get_playlist` to find the track IDs.
+2. Call `queue_announcement` for each track before starting playback, including the first track.
+3. Start the playlist with `play_playlist`, or start the tracks with `play_tracks`.
+4. Refrain synthesizes the next announcement ahead of a sequential track change, ramps the current track down to 25 percent, speaks during the transition, then ramps the next track back up.
 
-Each queued announcement plays once. Queue it again if it should play on a replay. Multiple announcements for the same track play in order. Skipping a track does not play its announcement over a different track.
+For the first track or an unknown shuffle selection, the same ramp happens at track start. Fade duration scales with the generated speech. No agent waiting or polling is needed.
+
+Each queued announcement plays once and is limited to 500 characters. Queue it again if it should play on a replay. Multiple announcements for the same track play in order. A waiting announcement only plays for its queued track.
 
 Use `clear_announcements` to cancel all waiting announcements, or pass a track ID to clear only that track. Clearing does not interrupt an announcement already playing. The queue is in-memory and is lost when Refrain exits.
 
 ## Example DJ prompt
 
 ```text
-Use the Refrain MCP tools to create a 10 song playlist with a consistent theme. Start it with play_playlist. Use queue_announcement to add a short, fresh DJ-style introduction for each track. Keep the announcements concise and do not use timers or polling.
+Use the Refrain MCP tools to create a 10 song playlist with a consistent theme. Get its track IDs, then use queue_announcement to add a short introduction for every track. After queueing all introductions, start it with play_playlist. Refrain handles the announcement timing and volume ramps.
 ```
 
 ## Troubleshooting

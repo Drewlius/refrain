@@ -20,13 +20,10 @@ server = MCPServer(
     instructions=(
         "Control the Refrain music player. Search the local library, create and "
         "edit playlists (the app picks up changes automatically), and control "
-        "playback of the running app. Start a playlist with play_playlist "
-        "(playback_control play only resumes the current queue). For planned "
-        "track-start DJ announcements, use queue_announcement with a track ID; "
-        "the app triggers it natively on track start. For an immediate gap "
-        "announcement, call wait_for_track_end(lead_time_seconds=5), then "
-        "announce. Music ducks automatically. playback_status tells you what "
-        "is playing and how long is left."
+        "playback of the running app. Start playlists with play_playlist, not "
+        "playback_control play. For song introductions or track commentary, "
+        "use queue_announcement before playback; it is non-blocking and fires "
+        "at track start. Use announce for a one-off immediate interruption."
     ),
 )
 
@@ -240,10 +237,9 @@ def play_file(path: str) -> str:
 
 
 @server.tool()
-def announce(text: str, duck: bool = True) -> str:
-    """Speak a short message over the speakers (DJ-style interjection).
-    Uses the configured voice. The running app ducks the music and restores
-    the previous volume afterwards."""
+def announce(text: str) -> str:
+    """Speak a short one-off interruption immediately.
+    The running app ducks the music and restores the previous volume."""
     from .tts import synthesize_announcement
 
     try:
@@ -254,25 +250,17 @@ def announce(text: str, duck: bool = True) -> str:
     from .control import send_command
 
     try:
-        send_command(
-            {
-                "action": "play_announcement",
-                "wav": wav,
-                "duration": duration,
-                "duck": duck,
-            }
-        )
+        send_command({"action": "play_announcement", "wav": wav, "duration": duration})
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
 
 
 @server.tool()
-def queue_announcement(text: str, track_id: int, duck: bool = True) -> str:
-    """Queue a one-shot announcement for the next time a library track starts.
-    Multiple announcements for one track play in order. The announcement is
-    consumed when that track starts; queue it again to replay it. Use
-    search_tracks to find track IDs and clear_announcements to cancel."""
+def queue_announcement(text: str, track_id: int) -> str:
+    """Queue song introductions or track commentary without blocking.
+    Queue before playback; Refrain speaks at that track's next start. Each
+    announcement plays once. Use clear_announcements to cancel."""
     if not text.strip():
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
@@ -280,9 +268,7 @@ def queue_announcement(text: str, track_id: int, duck: bool = True) -> str:
     from .control import send_command
 
     try:
-        send_command(
-            {"action": "queue_announcement", "text": text, "track_id": track_id, "duck": duck}
-        )
+        send_command({"action": "queue_announcement", "text": text, "track_id": track_id})
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
     return json.dumps({"queued_for_track": track_id, "text": text, "one_shot": True})
@@ -304,7 +290,7 @@ def clear_announcements(track_id: int | None = None) -> str:
 @server.tool()
 def playback_status() -> str:
     """Current track, playback state, position and remaining seconds.
-    Use this to judge when to make an announcement."""
+    Not needed for queued announcement timing."""
     try:
         metadata = _mpris_get("Metadata")
         position = _mpris_get("Position") / 1_000_000
@@ -323,30 +309,6 @@ def playback_status() -> str:
             "remaining_s": max(0.0, duration - position),
         }
     )
-
-
-@server.tool()
-def wait_for_track_end(timeout_seconds: int = 600, lead_time_seconds: float = 3.0) -> str:
-    """Block until the current track is about to end (remaining <= lead_time),
-    then return playback_status. Ideal before a DJ announcement: call this,
-    then announce, so the snippet lands in the gap between songs.
-    Returns early if the track changes or playback stops."""
-    import time
-
-    deadline = time.monotonic() + min(timeout_seconds, 3600)
-    while time.monotonic() < deadline:
-        try:
-            metadata = _mpris_get("Metadata")
-            position = _mpris_get("Position") / 1_000_000
-            status = _mpris_get("PlaybackStatus")
-        except Exception as exc:
-            return json.dumps({"error": str(exc)})
-        duration = metadata.get("mpris:length", 0) / 1_000_000
-        remaining = duration - position
-        if status != "Playing" or remaining <= lead_time_seconds:
-            return playback_status()
-        time.sleep(min(0.5, max(0.1, remaining - lead_time_seconds)))
-    return json.dumps({"timeout": True})
 
 
 @server.tool()

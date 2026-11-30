@@ -8,11 +8,13 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QEasingCurve,
     QModelIndex,
     QObject,
     QSize,
     Qt,
     QThread,
+    QTimeLine,
     QTimer,
     Signal,
 )
@@ -36,6 +38,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QStackedWidget,
     QStyle,
@@ -154,7 +157,7 @@ class _Bridge(QObject):
 
     player_event = Signal(str, object)
     mpris_action = Signal(str, object)
-    announcement_ready = Signal(str, float, bool)
+    announcement_ready = Signal(object)
 
 
 class MainWindow(QMainWindow):
@@ -177,7 +180,14 @@ class MainWindow(QMainWindow):
         self._pending_announcements = {}
         self._announcement_backlog = []
         self._announcement_active = False
+        self._announcement_speaking = False
+        self._announcement_items = []
         self._announcement_restore_volume = None
+        self._announcement_ramp_duration = 0.75
+        self._announcement_timeline = None
+        self._prepared_transition = None
+        self._preparing_track_id = None
+        self._transition = None
         self.scrobbler = Scrobbler(
             token=self.settings.value("listenbrainz/token", ""),
             enabled=self.settings.value("listenbrainz/enabled", True, type=bool),
@@ -485,11 +495,13 @@ class MainWindow(QMainWindow):
         self.title_label.setObjectName("nowPlayingTitle")
         self.artist_label = QLabel("")
         self.artist_label.setObjectName("nowPlayingArtist")
+        for label in (self.title_label, self.artist_label):
+            label.setMinimumWidth(0)
+            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         titles = QVBoxLayout()
         titles.addWidget(self.title_label)
         titles.addWidget(self.artist_label)
-        controls.addLayout(titles)
-        controls.addStretch(1)
+        controls.addLayout(titles, 1)
 
         style = self.style()
         self.shuffle_button = QPushButton("Shuffle")
@@ -585,12 +597,14 @@ class MainWindow(QMainWindow):
         }
 
     def _on_player_event(self, name, value):
-        if name == "position" and not self._seeking:
-            duration = max(self.player.duration, 1.0)
-            self.seek.blockSignals(True)
-            self.seek.setValue(int(float(value) / duration * 1000))
-            self.seek.blockSignals(False)
-            self.time_label.setText(format_duration(float(value)))
+        if name == "position":
+            if not self._seeking:
+                duration = max(self.player.duration, 1.0)
+                self.seek.blockSignals(True)
+                self.seek.setValue(int(float(value) / duration * 1000))
+                self.seek.blockSignals(False)
+                self.time_label.setText(format_duration(float(value)))
+            self._maybe_start_transition(float(value))
         elif name == "duration":
             self.duration_label.setText(format_duration(float(value)))
         elif name == "state":
@@ -610,6 +624,8 @@ class MainWindow(QMainWindow):
         if state == "ended":
             self._record_play()
             self.scrobbler.track_stopped()
+            if self._transition and not self._announcement_speaking:
+                self._begin_announcement(self._transition["items"], already_ducked=True)
             self.next_track(automatic=True)
 
     def _on_mpris_action(self, action, value):
@@ -659,12 +675,9 @@ class MainWindow(QMainWindow):
             track_id = command.get("track_id")
             text = command.get("text", "").strip()
             if track_id is not None and text:
-                item = {
-                    "track_id": track_id,
-                    "text": text,
-                    "duck": command.get("duck", True),
-                }
+                item = {"track_id": track_id, "text": text}
                 self._pending_announcements.setdefault(track_id, []).append(item)
+                self._prepare_next_announcement()
         elif action == "clear_announcements":
             self._clear_queued_announcements(command.get("track_id"))
         elif action == "play_announcement":
@@ -673,7 +686,6 @@ class MainWindow(QMainWindow):
                     "track_id": None,
                     "wav": command.get("wav", ""),
                     "duration": command.get("duration", 0.0),
-                    "duck": command.get("duck", True),
                 }
             )
             self._start_next_queued_announcement()
@@ -771,6 +783,12 @@ class MainWindow(QMainWindow):
         self._record_play()
         self._play_started = (track, time.monotonic())
         self.scrobbler.track_stopped()
+        if (
+            self._transition
+            and not self._announcement_speaking
+            and self._transition["track_id"] != track.id
+        ):
+            self._cancel_transition()
         try:
             self.player.play(track.path)
         except Exception as exc:
@@ -800,59 +818,245 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------- queued DJ announcements
 
-    def _trigger_queued_announcements(self, track):
-        items = self._pending_announcements.pop(track.id, [])
-        if items:
-            self._announcement_backlog.extend(items)
-            self._start_next_queued_announcement()
+    @staticmethod
+    def _announcement_ramp_seconds(speech_duration):
+        return min(3.0, max(0.75, speech_duration * 0.25))
 
-    def _start_next_queued_announcement(self):
-        if self._announcement_active or not self._announcement_backlog:
-            return
-        item = self._announcement_backlog.pop(0)
-        self._announcement_active = True
-        if "wav" in item:
-            self._on_announcement_ready(item["wav"], item["duration"], item["duck"])
-            return
-
-        def work():
+    def _synthesize_announcements(self, items, transition):
+        ready = []
+        for item in items:
             try:
                 _engine, wav, duration = synthesize_announcement(item["text"])
             except Exception as exc:
                 log.warning("Queued announcement failed: %s", exc)
-                self._bridge.announcement_ready.emit("", 0.0, False)
+                continue
+            ready.append({"track_id": item["track_id"], "wav": wav, "duration": duration})
+        self._bridge.announcement_ready.emit(
+            {
+                "items": ready,
+                "track_id": items[0]["track_id"],
+                "transition": transition,
+            }
+        )
+
+    def _trigger_queued_announcements(self, track):
+        if self._transition:
+            if self._transition["track_id"] == track.id and not self._announcement_speaking:
+                self._begin_announcement(self._transition["items"], already_ducked=True)
+            return
+        if self._announcement_speaking or self._announcement_active:
+            return
+        if self._prepared_transition and self._prepared_transition["track_id"] == track.id:
+            self._transition = self._prepared_transition
+            self._prepared_transition = None
+            self._begin_announcement(self._transition["items"])
+            return
+        items = self._pending_announcements.pop(track.id, [])
+        if items:
+            self._announcement_backlog.extend(items)
+            self._start_next_queued_announcement()
+        self._prepare_next_announcement()
+
+    def _next_sequential_track(self):
+        if self._shuffle or self._current is None:
+            return None
+        index = self._queue_index()
+        if index is None:
+            return None
+        if index + 1 < len(self._queue):
+            return self._queue[index + 1]
+        if self._repeat == "All":
+            return self._queue[0]
+        return None
+
+    def _prepare_next_announcement(self):
+        if self._prepared_transition or self._preparing_track_id is not None or self._transition:
+            return
+        track = self._next_sequential_track()
+        if track is None:
+            return
+        items = self._pending_announcements.pop(track.id, [])
+        if not items:
+            return
+        self._preparing_track_id = track.id
+        threading.Thread(
+            target=self._synthesize_announcements,
+            args=(items, True),
+            daemon=True,
+        ).start()
+
+    def _start_next_queued_announcement(self):
+        if self._announcement_active or not self._announcement_backlog:
+            return
+        first = self._announcement_backlog.pop(0)
+        ready = "wav" in first
+        items = [first]
+        while self._announcement_backlog and ("wav" in self._announcement_backlog[0]) == ready:
+            items.append(self._announcement_backlog.pop(0))
+        self._announcement_active = True
+        if ready:
+            self._begin_announcement(items)
+            return
+        threading.Thread(
+            target=self._synthesize_announcements,
+            args=(items, False),
+            daemon=True,
+        ).start()
+
+    def _on_announcement_ready(self, payload):
+        items = payload["items"]
+        if payload["transition"]:
+            track_id = payload["track_id"]
+            if self._preparing_track_id != track_id:
                 return
-            self._bridge.announcement_ready.emit(wav, duration, item["duck"])
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _on_announcement_ready(self, wav, duration, duck):
-        if not wav:
+            self._preparing_track_id = None
+            if items:
+                self._prepared_transition = {
+                    "track_id": track_id,
+                    "items": items,
+                    "duration": sum(item["duration"] for item in items),
+                }
+                self._maybe_start_transition(self.player.position)
+            return
+        if not items:
             self._announcement_active = False
             self._start_next_queued_announcement()
+            self._prepare_next_announcement()
             return
-        if duck:
+        self._begin_announcement(items)
+
+    def _maybe_start_transition(self, position):
+        prepared = self._prepared_transition
+        if not prepared or self._announcement_active or self._current is None:
+            return
+        duration = self.player.duration
+        if duration <= 0:
+            return
+        ramp = self._announcement_ramp_seconds(prepared["duration"])
+        remaining = duration - position
+        if remaining > ramp:
+            return
+        self._transition = prepared
+        self._prepared_transition = None
+        self._announcement_active = True
+        self._announcement_restore_volume = self.volume.value()
+        self._ramp_volume(min(self.volume.value(), 25), ramp)
+
+    def _begin_announcement(self, items, already_ducked=False):
+        self._announcement_active = True
+        self._announcement_speaking = True
+        self._announcement_items = list(items)
+        if self._announcement_restore_volume is None:
             self._announcement_restore_volume = self.volume.value()
-            self.volume.setValue(min(self._announcement_restore_volume, 25))
-        play_wav(wav)
-        QTimer.singleShot(int((duration + 0.5) * 1000), self._finish_queued_announcement)
+        duration = sum(item["duration"] for item in items)
+        ramp = self._announcement_ramp_seconds(duration)
+        self._announcement_ramp_duration = ramp
+        if already_ducked:
+            self._ramp_volume(min(self._announcement_restore_volume, 25), 0)
+            self._speak_next_announcement()
+        else:
+            self._ramp_volume(
+                min(self._announcement_restore_volume, 25),
+                ramp,
+                self._speak_next_announcement,
+            )
+
+    def _speak_next_announcement(self):
+        if not self._announcement_items:
+            self._ramp_volume(
+                self._announcement_restore_volume,
+                self._announcement_ramp_duration,
+                self._complete_announcement,
+            )
+            return
+        item = self._announcement_items.pop(0)
+        play_wav(item["wav"])
+        QTimer.singleShot(
+            int((item["duration"] + 0.35) * 1000),
+            self._finish_queued_announcement,
+        )
 
     def _finish_queued_announcement(self):
+        self._speak_next_announcement()
+
+    def _complete_announcement(self):
+        self._announcement_active = False
+        self._announcement_speaking = False
+        self._announcement_items = []
+        self._announcement_restore_volume = None
+        self._transition = None
+        if self._current is not None:
+            self._trigger_queued_announcements(self._current)
+        self._start_next_queued_announcement()
+        self._prepare_next_announcement()
+
+    def _ramp_volume(self, target, duration, callback=None):
+        if self._announcement_timeline is not None:
+            self._announcement_timeline.stop()
+            self._announcement_timeline.deleteLater()
+            self._announcement_timeline = None
+        start = self.volume.value()
+        if duration <= 0 or start == target:
+            self.volume.setValue(target)
+            if callback:
+                callback()
+            return
+        timeline = QTimeLine(max(100, int(duration * 1000)), self)
+        timeline.setEasingCurve(QEasingCurve.InOutSine)
+        timeline.valueChanged.connect(
+            lambda value: self.volume.setValue(round(start + (target - start) * value))
+        )
+
+        def finished():
+            self.volume.setValue(target)
+            self._announcement_timeline = None
+            if callback:
+                callback()
+
+        timeline.finished.connect(finished)
+        self._announcement_timeline = timeline
+        timeline.start()
+
+    def _cancel_transition(self):
+        if self._announcement_timeline is not None:
+            self._announcement_timeline.stop()
+            self._announcement_timeline.deleteLater()
+            self._announcement_timeline = None
+        self._prepared_transition = self._transition
+        self._transition = None
+        self._announcement_active = False
+        self._announcement_speaking = False
+        self._announcement_items = []
         if self._announcement_restore_volume is not None:
             self.volume.setValue(self._announcement_restore_volume)
             self._announcement_restore_volume = None
-        self._announcement_active = False
-        self._start_next_queued_announcement()
 
     def _clear_queued_announcements(self, track_id=None):
         if track_id is None:
             self._pending_announcements.clear()
             self._announcement_backlog.clear()
-            return
-        self._pending_announcements.pop(track_id, None)
-        self._announcement_backlog = [
-            item for item in self._announcement_backlog if item["track_id"] != track_id
-        ]
+        else:
+            self._pending_announcements.pop(track_id, None)
+            self._announcement_backlog = [
+                item for item in self._announcement_backlog if item["track_id"] != track_id
+            ]
+        if self._preparing_track_id is not None and track_id in (
+            None,
+            self._preparing_track_id,
+        ):
+            self._preparing_track_id = None
+        if self._prepared_transition and track_id in (
+            None,
+            self._prepared_transition["track_id"],
+        ):
+            self._prepared_transition = None
+        if (
+            self._transition
+            and not self._announcement_speaking
+            and track_id in (None, self._transition["track_id"])
+        ):
+            self._cancel_transition()
+            self._prepared_transition = None
 
     def _queue_index(self):
         if self._current is None:

@@ -66,7 +66,7 @@ def test_native_announcement_queue_commands(monkeypatch):
     assert cleared_all == {"cleared": "all"}
     assert "error" in invalid
     assert sent == [
-        {"action": "queue_announcement", "text": "Next up", "track_id": 1, "duck": True},
+        {"action": "queue_announcement", "text": "Next up", "track_id": 1},
         {"action": "clear_announcements", "track_id": 1},
         {"action": "clear_announcements", "track_id": None},
     ]
@@ -94,6 +94,9 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
             "action": "play_announcement",
             "wav": "/tmp/announcement.wav",
             "duration": 1.25,
-            "duck": True,
         }
     ]
+
+
+def test_blocking_wait_tool_is_not_exposed():
+    assert not hasattr(mcp_server, "wait_for_track_end")

@@ -32,10 +32,12 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 - **Reverb-TTS**: transcript must match the reference clip **exactly** (extra words = garbled audio). m4a references are converted to WAV by `_reference_wav` (libsndfile can't read m4a). Weights are CC BY-NC 4.0, code Apache 2.0.
 - **Play counts/scrobbles** use the same qualification rule (half the track or 4 min) in `scrobbler.qualifies_for_scrobble`; recording happens in `MainWindow._record_play`.
 - **Library removal** deletes database rows only, never audio files. `excluded_paths` prevents reimport when requested; confirmation preferences are QSettings keys `library/confirm_remove` and `library/prevent_reimport`. The scanner also rejects image signatures even when an image has an audio extension.
-- **Native DJ queue**: `queue_announcement`/`clear_announcements` go through the control socket. `MainWindow.play_track` triggers one-shot announcements by track ID; synthesis runs on a worker thread, playback/ducking on the Qt thread. Immediate `announce` playback also goes through the control socket so the app owns ducking and volume restoration. No wall-clock scheduling or polling. The queue is in-memory.
+- **Native DJ queue**: `queue_announcement`/`clear_announcements` go through the control socket. Sequential next-track speech is synthesized ahead of time; mpv position events start a QTimeLine volume ramp near the end, speech plays at 25 percent across the transition, then the next track ramps back up. Unknown shuffle selections use the same envelope at track start. Immediate `announce` playback uses the same app-owned envelope. No blocking MCP wait tool, agent duck option, wall-clock scheduling, or polling. The queue is in-memory.
 
 ## Conventions
 
 - Honor explicit user selections: never silently substitute another engine or workflow. Report actual operation states, and test modal-dialog playback and volume restoration before committing.
+- Preserve the user's documentation structure and wording. Make targeted edits, verify claims against the implementation, and omit filler.
+- Exercise UI layouts with long content and interactive paths with realistic state before calling them verified.
 - Commit after verified changes (user's implement skill expects it). Run ruff + full pytest before committing.
 - `__pycache__`/`.venv` are gitignored; don't commit generated audio or model weights (Piper voices and the transatlantic reference live in `~/.local/share/refrain/voices`).
