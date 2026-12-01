@@ -4,12 +4,15 @@ The database stores metadata and absolute paths only — audio files are never
 copied, moved or modified by the scanner.
 """
 
+import logging
 import os
 import sqlite3
 import threading
 from pathlib import Path
 
-from .tags import SUPPORTED_EXTENSIONS, Tags, read_tags
+from .tags import SUPPORTED_EXTENSIONS, read_tags
+
+log = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = (
     Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
@@ -192,31 +195,33 @@ class Library:
                 row["path"] for row in self._conn.execute("SELECT path FROM excluded_paths")
             }
         seen = set()
+        skipped = 0
+        if progress:
+            progress(0, len(files), None)
         for index, path in enumerate(files):
             resolved = str(path.resolve())
-            if resolved in excluded or _is_image_file(path):
-                continue
-            seen.add(resolved)
             if progress:
                 progress(index + 1, len(files), path)
+            if resolved in excluded or _is_image_file(path):
+                continue
             try:
                 stat = path.stat()
-            except OSError:
+                tags = read_tags(path)
+            except Exception:
+                skipped += 1
                 continue
+            seen.add(resolved)
             previous = known.get(resolved)
             if previous and previous[0] == stat.st_mtime and previous[1] == stat.st_size:
                 continue
-            try:
-                tags = read_tags(path)
-            except Exception:
-                # Unreadable/corrupt file: index it by filename rather than fail the scan.
-                tags = Tags(title=path.stem)
             self._upsert(resolved, tags, stat.st_mtime, stat.st_size)
             if previous:
                 updated += 1
             else:
                 added += 1
         self._prune_missing(seen, roots)
+        if skipped:
+            log.info("Skipped %d unreadable audio files", skipped)
         return added, updated
 
     def _upsert(self, path, tags, mtime, size):

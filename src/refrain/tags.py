@@ -72,10 +72,12 @@ def read_tags(path):
     """Read tags from any supported file. Never modifies the file."""
     path = Path(path)
     audio = mutagen.File(str(path))
+    if audio is None:
+        raise ValueError(f"Unrecognised audio file: {path}")
     tags = Tags()
-    if audio is not None and audio.info is not None:
+    if audio.info is not None:
         tags.duration = float(getattr(audio.info, "length", 0.0) or 0.0)
-    if audio is None or audio.tags is None:
+    if audio.tags is None:
         if not tags.title:
             tags.title = path.stem
         return tags

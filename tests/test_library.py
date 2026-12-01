@@ -51,6 +51,43 @@ def test_rescan_is_incremental(tmp_path):
 
 
 @requires_ffmpeg
+def test_scan_rejects_invalid_audio_and_prunes_it_after_becoming_invalid(tmp_path):
+    music = tmp_path / "music"
+    invalid = music / "invalid.mp3"
+    music.mkdir(parents=True)
+    invalid.write_bytes(b"ID3\x03\x00" + b"cover data without audio" * 20)
+    lib = Library(tmp_path / "library.db")
+
+    added, updated = lib.scan([music])
+    assert (added, updated) == (0, 0)
+    assert lib.tracks() == []
+
+    valid = make_audio(music / "valid.flac")
+    lib.scan([music])
+    assert len(lib.tracks()) == 1
+    valid.write_bytes(b"not audio")
+    lib.scan([music])
+    assert lib.tracks() == []
+
+
+@requires_ffmpeg
+def test_scan_progress_starts_at_zero_for_every_full_rescan(tmp_path):
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    make_audio(first / "a.flac")
+    make_audio(second / "b.flac")
+    lib = Library(tmp_path / "library.db")
+
+    for _ in range(2):
+        progress = []
+        lib.scan(
+            [first, second],
+            progress=lambda done, total, path, events=progress: events.append((done, total)),
+        )
+        assert progress == [(0, 2), (1, 2), (2, 2)]
+
+
+@requires_ffmpeg
 def test_deleted_files_are_pruned(tmp_path):
     music = tmp_path / "music"
     a = make_audio(music / "a.flac")

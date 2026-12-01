@@ -39,5 +39,6 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 - Honor explicit user selections: never silently substitute another engine or workflow. Report actual operation states, and test modal-dialog playback and volume restoration before committing.
 - Preserve the user's documentation structure and wording. Make targeted edits, verify claims against the implementation, and omit filler.
 - Exercise UI layouts with long content and interactive paths with realistic state before calling them verified.
+- Verify empty states and recovery paths. Keep diagnostic output focused on current behavior rather than stale removed workflows.
 - Commit after verified changes (user's implement skill expects it). Run ruff + full pytest before committing.
 - `__pycache__`/`.venv` are gitignored; don't commit generated audio or model weights (Piper voices and the transatlantic reference live in `~/.local/share/refrain/voices`).

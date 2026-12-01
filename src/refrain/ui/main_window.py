@@ -16,8 +16,10 @@ from PySide6.QtCore import (
     QThread,
     QTimeLine,
     QTimer,
+    QUrl,
     Signal,
 )
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -144,7 +146,9 @@ class ScanWorker(QThread):
         try:
             added, updated = self._library.scan(
                 self._roots,
-                progress=lambda done, total, path: self.progressed.emit(done, total, str(path)),
+                progress=lambda done, total, path: self.progressed.emit(
+                    done, total, str(path) if path else ""
+                ),
             )
             self.finished_scan.emit(added, updated)
         except Exception:
@@ -755,13 +759,15 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("A scan is already running.", 5000)
             return
         self._scan_worker = ScanWorker(self.library, roots, self)
-        self._scan_worker.progressed.connect(
-            lambda done, total, path: self.statusBar().showMessage(
-                f"Scanning {done}/{total}: {Path(path).name}"
-            )
-        )
+        self._scan_worker.progressed.connect(self._scan_progress)
         self._scan_worker.finished_scan.connect(self._scan_finished)
         self._scan_worker.start()
+
+    def _scan_progress(self, done, total, path):
+        message = f"Scanning {done}/{total}"
+        if path:
+            message += f": {Path(path).name}"
+        self.statusBar().showMessage(message)
 
     def _scan_finished(self, added, updated):
         self.refresh_library()
@@ -1147,8 +1153,7 @@ class MainWindow(QMainWindow):
             {"None": "None", "All": "Playlist", "One": "Track"}[self._repeat]
         )
 
-    def _header_menu(self, pos):
-        menu = QMenu(self)
+    def _add_column_actions(self, menu):
         for column, name in enumerate(COLUMNS):
             action = menu.addAction(name)
             action.setCheckable(True)
@@ -1156,6 +1161,10 @@ class MainWindow(QMainWindow):
             action.toggled.connect(
                 lambda checked, c=column: self.table.setColumnHidden(c, not checked)
             )
+
+    def _header_menu(self, pos):
+        menu = QMenu(self)
+        self._add_column_actions(menu)
         menu.exec(self.table.horizontalHeader().viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ dialogs
@@ -1185,29 +1194,50 @@ class MainWindow(QMainWindow):
             self.player.set_equalizer(0.0, [0.0] * 10)
 
     def _table_menu(self, pos):
+        menu = self._build_table_menu(pos)
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _build_table_menu(self, pos):
         index = self.table.indexAt(pos)
         track = self.model.track_at(index.row()) if index.isValid() else None
-        if track is None:
-            return
         menu = QMenu(self)
-        menu.addAction("Play", lambda: self.play_track(track, queue=self.model.tracks))
-        menu.addAction("Edit Tags…", lambda: self.edit_tags(track))
-        add_menu = menu.addMenu("Add to Playlist")
-        for playlist in self.library.playlists():
-            add_menu.addAction(
-                playlist["name"],
-                lambda checked=False, pid=playlist["id"]: self._add_to_playlist(pid, [track.id]),
-            )
-        add_menu.addSeparator()
-        add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track))
-        if self._view_playlist is not None:
+        if track is not None:
+            menu.addAction("Play", lambda: self.play_track(track, queue=self.model.tracks))
+            menu.addAction("Edit Tags…", lambda: self.edit_tags(track))
             menu.addAction(
-                "Remove from This Playlist",
-                lambda: self._remove_from_playlist(self._view_playlist, [track.id]),
+                "Show in File Manager",
+                lambda: self._show_in_file_manager(track),
             )
-        menu.addSeparator()
-        menu.addAction("Remove from Library…", lambda: self._remove_from_library(track))
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+            menu.addAction("Copy Path", lambda: self._copy_track_path(track))
+            add_menu = menu.addMenu("Add to Playlist")
+            for playlist in self.library.playlists():
+                add_menu.addAction(
+                    playlist["name"],
+                    lambda checked=False, pid=playlist["id"]: self._add_to_playlist(
+                        pid, [track.id]
+                    ),
+                )
+            add_menu.addSeparator()
+            add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track))
+            if self._view_playlist is not None:
+                menu.addAction(
+                    "Remove from This Playlist",
+                    lambda: self._remove_from_playlist(self._view_playlist, [track.id]),
+                )
+            menu.addSeparator()
+            menu.addAction("Remove from Library…", lambda: self._remove_from_library(track))
+            menu.addSeparator()
+        columns_menu = menu.addMenu("Columns")
+        self._add_column_actions(columns_menu)
+        return menu
+
+    def _show_in_file_manager(self, track):
+        folder = str(Path(track.path).parent)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def _copy_track_path(self, track):
+        QGuiApplication.clipboard().setText(track.path)
+        self.statusBar().showMessage("Track path copied.", 3000)
 
     def _add_to_playlist(self, playlist_id, track_ids):
         self.library.add_to_playlist(playlist_id, track_ids)
