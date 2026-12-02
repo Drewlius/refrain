@@ -4,7 +4,7 @@ A modern, local-first music library and player for Linux, with a built-in MCP se
 
 ---
 ## <div align=center>Requirements</div>
-The player needs Python 3.11+, mpv, ffmpeg, PyGObject, and PipeWire. DJ nnouncements are optional and additionally need an MCP client plus one speech engine: Reverb-TTS, Piper, or espeak-ng.
+The player needs Python 3.11+, mpv, ffmpeg, PyGObject, and PipeWire. DJ announcements are optional and additionally need an MCP compatible agent and one of the supported speech engines: `Reverb-TTS` (recommended), `Piper`, or `espeak-ng` (last-resort, robotic).
 
 Ubuntu 22.04 ships Python 3.10 and needs a newer Python before installation.
 
@@ -14,8 +14,6 @@ Ubuntu 22.04 ships Python 3.10 and needs a newer Python before installation.
 ```sh
 sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg
 ```
-
-Standard Ubuntu Desktop already includes PipeWire and WirePlumber. Minimal installations may also need `pipewire` and `wireplumber`.
 
 </details>
 
@@ -37,28 +35,27 @@ cd refrain
 .venv/bin/refrain
 ```
 
-The clone command uses Git only to download the repository. It is not needed after installation. The installer creates and configures `.venv`, installs the
-player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
-
-To install the engine choose one of:
-
-```sh
-./install.sh --with-piper
-./install.sh --with-reverb
-```
-
-- You can also combine both options. `--with-piper` also downloads a default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high).
-- If PipeWire was just installed, log out and back in, then check `wpctl status` before playing music.
-
-On first launch, choose **Add Folder** and import your music. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your
-files where they already exist.
-
 #### Optional launcher integration:
 ```sh
 mkdir -p ~/.local/share/applications
 sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
   > ~/.local/share/applications/refrain.desktop
 ```
+
+The installer creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
+
+To install the speech engine choose one of or both, I recommend `--with-reverb`:
+
+```sh
+./install.sh --with-piper
+./install.sh --with-reverb
+```
+
+- you can download both at the same time with `./install.sh --with-reverb --with-piper `
+- `--with-reverb` requires manual setup and you must provide a clear audio voice clip for the voice, approx. 10s long.
+- `--with-piper` downloads a default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high) (its decent enough).
+
+On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
 
 ---
 ## <div align=center> DJ mode</div>
@@ -69,15 +66,16 @@ See [the complete DJ setup guide](docs/dj-setup.md) for voice installation, agen
 The agent starts `refrain-mcp` automatically over stdio.
 
 ### MCP configuration
-An easy way to set up for OpenCode is:
+An easy way to set up for OpenCode:
+- Add `--global` before the `--` to make Refrain available in every project.
 
 ```sh
 opencode mcp add refrain -- /absolute/path/to/refrain/.venv/bin/refrain-mcp
 ```
 
-Add `--global` before the `--` to make Refrain available in every project. You can also merge this into `opencode.jsonc`:
+You can also merge this into `opencode.jsonc`:
 
-```json
+```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
@@ -85,24 +83,24 @@ Add `--global` before the `--` to make Refrain available in every project. You c
       "refrain": {
         "type": "local",
         "command": ["/absolute/path/to/refrain/.venv/bin/refrain-mcp"],
-        "disabled": false
+        "disabled": false,
+        "pool": true,
+        "codemode": false
       }
     }
   }
 }
 ```
 
-OpenCode reloads configuration changes automatically. Run `/reload` or `opencode reload` if needed, then check `opencode mcp list` for a connected status.
-
-You may need to manually edit the MCP configuration if you have a non-OpenCode agent. Register the same executable as a local stdio server.
+- to reload OpenCode configuration Run `/reload` from within opencode, or `opencode reload` from a terminal. Then check `opencode mcp list`, or `/mcp` from within opencode, for connection status. You should see refrain in that list if setup properly.
+- You will need to manually edit the MCP configuration if you have a non-OpenCode agent. Register the same executable as a local mcp server. 
+- As long as your agent can have local mcp servers configured you should be able to get it to work.
 
 ---
 ### <div align=center>Voices</div>
 
 #### Reverb-TTS (Recommended)
-Install with `./install.sh --with-reverb`, then open **Settings > DJ Voice**.
-Supply approximately 10 seconds of clear reference audio, then manually type
-its exact transcript. Choose a model quality. int8 is recommended; use fp32 for
+Install with `./install.sh --with-reverb`, then open, in the app **Settings > DJ Voice**. Supply approximately 10 seconds of clear reference audio, then manually type its exact transcript. Choose a model quality. int8 is recommended; use fp32 for
 best quality. Save, then click **Test Voice**.
 
 - Non-WAV clips are converted automatically with ffmpeg.
@@ -156,23 +154,23 @@ Import folders without copying anything. The SQLite database links to your files
 **KDE/GNOME** media module support, keyboard media key support, and system tray integration so you can close the window without ending playback.
 
 ### Theming
-**Theme** can follow your desktop light/dark theme, or you can choose:
+**Theme** can follow your desktop light/dark theme, or you can choose one of the themes listed below:
 - `Refrain Dark`, `Refrain Light`, `Catppuccin Mocha`, or `Nord`.
 
 ### Optional ListenBrainz scrobbling
-**ListenBrainz Scrobbling** can be enabled in Settings with a token from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits playing-now and completed listens after half the track or 4 minutes, whichever comes first.
+**ListenBrainz Scrobbling** can be enabled in Settings with a token from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits what's playing-now and completed listens after half the track or 4 minutes, whichever comes first. This is off by default.
 
 ---
 ## <div align=center>Tests</div>
-Install the development dependencies and run pytest:
+Install the dev. dependencies and run the pytest's:
 
 ```sh
 ./install.sh --dev
 .venv/bin/python -m pytest
 ```
 
-- Tests generate real audio files with ffmpeg and play them through MPV's null output, so playback and the EQ chain are tested without firing through your speakers.
-- Pytest prints assertion failures and captured errors. Use `-vv` for more detail or `--log-cli-level=INFO` for live logs.
+- Tests generate real audio files with ffmpeg and play them through a null output, so playback and the equalizer are tested without firing your speakers.
+- **Pytest** prints assertion failures and captured errors. Use `-vv` for verbose output and `--log-cli-level=INFO` shows live application logs while the test run.
 
 ---
 ## <div align=center>Layout</div>
@@ -200,9 +198,10 @@ Refrain's code is available under the [MIT License](LICENSE). Dependencies and v
 ---
 #### <div align=center>Footnotes</div>
 **Feel free to make any contributions to this project. I will review and likely merge them.**
-- Hope you enjoy Refrain and DJ integration.
+- Hope you enjoy Refrain and the DJ integration.
 
 If you have any issues with setup, open an issue report or email me with the error, your Linux distribution, and your Python version.
+
 ```email
 hello@drewdev.link
 ```
