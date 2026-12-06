@@ -165,12 +165,15 @@ class SettingsDialog(QDialog):
 
         def work():
             try:
-                from ..tts import speak
+                from ..tts import release_reverb, speak
 
-                engine = speak(
-                    "This is your Refrain DJ voice. Enjoy the music.",
-                    status=self.voice_status.emit,
-                )
+                try:
+                    engine = speak(
+                        "This is your Refrain DJ voice. Enjoy the music.",
+                        status=self.voice_status.emit,
+                    )
+                finally:
+                    release_reverb()
                 self.voice_tested.emit(f"Playing with engine: {engine}")
             except Exception as exc:
                 self.voice_tested.emit(f"Failed: {exc}")

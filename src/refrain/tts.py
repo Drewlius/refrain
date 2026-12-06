@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ _reverb_tts = None
 _reverb_model_key = None
 _reverb_voice = None
 _reverb_voice_key = None
+_reverb_lock = threading.RLock()
 
 
 def _report_status(callback, message):
@@ -157,16 +159,7 @@ def _load_reverb(status=None):
     model_path = _reverb_snapshot(REPOSITORY, REVISION, patterns, "Reverb-TTS model", status)
     codec_path = _reverb_snapshot(CODEC, CODEC_REVISION, None, "Reverb-TTS audio codec", status)
     if _reverb_tts is not None:
-        _reverb_tts = None
-        _reverb_voice = None
-        _reverb_voice_key = None
-        import gc
-
-        gc.collect()
-        import torch
-
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        release_reverb()
     _report_status(status, "Loading Reverb-TTS model…")
     log.info("Loading Reverb-TTS weights (%s)", variant)
     _reverb_tts = TTS.from_pretrained(model_path, variant=variant, codec=codec_path)
@@ -224,12 +217,32 @@ def _reverb_cloned_voice(tts):
 def _reverb_synthesize(text, wav_path, status=None):
     import soundfile as sf
 
-    tts = _load_reverb(status=status)
-    _report_status(status, "Preparing Reverb-TTS reference voice…")
-    voice = _reverb_cloned_voice(tts)
-    _report_status(status, "Generating speech with Reverb-TTS…")
-    audio = tts.generate(text, voice, reverb_config()["language"])
-    sf.write(wav_path, audio, tts.sample_rate)
+    with _reverb_lock:
+        tts = _load_reverb(status=status)
+        _report_status(status, "Preparing Reverb-TTS reference voice…")
+        voice = _reverb_cloned_voice(tts)
+        _report_status(status, "Generating speech with Reverb-TTS…")
+        audio = tts.generate(text, voice, reverb_config()["language"])
+        sf.write(wav_path, audio, tts.sample_rate)
+
+
+def release_reverb():
+    """Release the model and cached voice, then return unused CUDA memory."""
+    global _reverb_tts, _reverb_model_key, _reverb_voice, _reverb_voice_key
+    with _reverb_lock:
+        if _reverb_tts is None and _reverb_voice is None:
+            return
+        _reverb_tts = None
+        _reverb_model_key = None
+        _reverb_voice = None
+        _reverb_voice_key = None
+        import gc
+
+        gc.collect()
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 
 # ---------------------------------------------------------------------- synthesis
@@ -354,8 +367,10 @@ def play_wav(wav, volume=90):
 
 
 def speak(text, engine=None, status=None):
-    """Synthesize and play *text* through PipeWire. Returns the engine used."""
-    used, wav, _duration = synthesize_announcement(text, engine=engine, status=status)
+    """Synthesize in an isolated process and play through PipeWire."""
+    from .tts_worker import isolated_announcement
+
+    used, wav, _duration = isolated_announcement(text, engine=engine, status=status)
     _report_status(status, "Playing voice test…")
     play_wav(wav)
     return used

@@ -187,11 +187,11 @@ For a one-off immediate interruption, the agent can call `announce`. Refrain ram
 For song introductions and track commentary, the agent should use `queue_announcement`. It returns immediately and Refrain handles the timing:
 
 1. Use `search_tracks` or `get_playlist` to find the track IDs.
-2. Call `queue_announcement` for each track before starting playback, including the first track.
+2. Call `queue_announcement` for each track before starting playback, including the first track. Refrain starts synthesis when each announcement is submitted.
 3. Start the playlist with `play_playlist`, or start the tracks with `play_tracks`.
-4. Refrain synthesizes the next announcement ahead of a sequential track change, ramps the current track down to 25 percent, speaks during the transition, then ramps the next track back up.
+4. Sequential transitions use the stored WAVs: the current track ramps down to 25 percent, the announcement plays, then the next track ramps back up.
 
-For the first track or an unknown shuffle selection, the same ramp happens at track start. Fade duration scales with the generated speech. No agent waiting or polling is needed.
+Submissions are generated in one isolated worker and stored for playback. If the first announcement is still generating, music waits and the announcement plays before the song. The worker exits after 15 idle seconds, fully releasing its VRAM. Immediate announcements and Test Voice also use one-shot workers. Unknown shuffle selections use the same volume envelope at track start. No agent waiting or polling is needed.
 
 Each queued announcement plays once and is limited to 500 characters. Queue it again if it should play on a replay. Multiple announcements for the same track play in order. A waiting announcement only plays for its queued track.
 

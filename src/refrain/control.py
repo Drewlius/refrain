@@ -1,10 +1,10 @@
-"""Local control socket: lets the MCP server drive the app's play queue.
+"""Local abstract control socket: lets MCP drive the running app.
 
-MPRIS cannot express "play this playlist in this order", so the app also
-listens on a Unix socket in the runtime directory. One JSON command per
-line, single-line JSON ack.
+Linux abstract sockets have no filesystem entry to delete or leave stale. One
+JSON command per line, single-line JSON ack.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -14,9 +14,10 @@ from PySide6.QtNetwork import QLocalServer
 
 log = logging.getLogger(__name__)
 
-SOCKET_PATH = os.path.join(
-    os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "refrain.sock"
-)
+_runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+_namespace = hashlib.sha256(_runtime.encode()).hexdigest()[:16]
+SOCKET_NAME = f"refrain-{_namespace}"
+SOCKET_ADDRESS = f"\0{SOCKET_NAME}"
 
 
 class ControlServer(QObject):
@@ -25,8 +26,8 @@ class ControlServer(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.server = QLocalServer(self)
-        QLocalServer.removeServer(SOCKET_PATH)
-        if not self.server.listen(SOCKET_PATH):
+        self.server.setSocketOptions(QLocalServer.SocketOption.AbstractNamespaceOption)
+        if not self.server.listen(SOCKET_NAME):
             log.warning("Control socket failed: %s", self.server.errorString())
         self.server.newConnection.connect(self._on_connection)
 
@@ -52,6 +53,6 @@ def send_command(command):
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
-        sock.connect(SOCKET_PATH)
+        sock.connect(SOCKET_ADDRESS)
         sock.sendall(json.dumps(command).encode() + b"\n")
         return sock.recv(4096).decode().strip()

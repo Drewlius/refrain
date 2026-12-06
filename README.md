@@ -1,3 +1,5 @@
+[![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain)
+
 # <div align=center>Refrain</div>
 ![Refrain hero banner](docs/refrain-hero.png)
 A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local-only DJ. Playback and voice generation run on your machine. Your music stays where it is.
@@ -125,7 +127,7 @@ queue_announcement     clear_announcements
 
 #### Notes
 - `play_playlist` and `play_tracks` replace the app's queue. `playback_control play` only resumes the existing queue.
-- `queue_announcement` schedules a single announcement for a track ID. Refrain prepares it before a sequential track change, ramps music down to 25 percent, speaks during the transition, then ramps the next track back up. Multiple announcements for one track play in order.
+- `queue_announcement` starts synthesis on submission and stores the WAV. The first song waits for its announcement. Submissions share one isolated worker, which exits after 15 idle seconds and releases its VRAM. Sequential transitions ramp music down to 25 percent, speak, then ramp the next track back up.
 - `clear_announcements` cancels waiting announcements for one track or the whole queue. The native queue is in-memory and clears when Refrain exits.
 - `announce` speaks a one-off interruption immediately.
 - All announcements use the volume ramp automatically. Each queued announcement is limited to 500 characters.

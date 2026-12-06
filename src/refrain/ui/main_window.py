@@ -1,6 +1,7 @@
 """Refrain main window: library view, playback bar, tray, MPRIS bridge."""
 
 import logging
+import multiprocessing
 import random
 import threading
 import time
@@ -12,6 +13,7 @@ from PySide6.QtCore import (
     QModelIndex,
     QObject,
     QSize,
+    QSocketNotifier,
     Qt,
     QThread,
     QTimeLine,
@@ -56,7 +58,7 @@ from ..library import Track
 from ..scrobbler import Scrobbler, qualifies_for_scrobble
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
-from ..tts import play_wav, synthesize_announcement
+from ..tts import play_wav, release_reverb, synthesize_announcement
 from .covers import cover_icon, cover_pixmap
 from .eq_dialog import EqualizerDialog
 from .settings_dialog import SettingsDialog
@@ -182,6 +184,16 @@ class MainWindow(QMainWindow):
         self._view_playlist = None  # playlist id when viewing a playlist
         self._play_started = None  # (track, monotonic) for play-history tracking
         self._pending_announcements = {}
+        self._ready_announcements = {}
+        self._synthesis_backlog = []
+        self._synthesis_active = False
+        self._synthesis_process = None
+        self._synthesis_jobs = None
+        self._synthesis_results = None
+        self._synthesis_notifier = None
+        self._synthesis_generation = 0
+        self._track_synthesis_generations = {}
+        self._deferred_track = None
         self._announcement_backlog = []
         self._announcement_active = False
         self._announcement_speaking = False
@@ -679,9 +691,17 @@ class MainWindow(QMainWindow):
             track_id = command.get("track_id")
             text = command.get("text", "").strip()
             if track_id is not None and text:
-                item = {"track_id": track_id, "text": text}
+                item = {
+                    "track_id": track_id,
+                    "text": text,
+                    "token": (
+                        self._synthesis_generation,
+                        self._track_synthesis_generations.get(track_id, 0),
+                    ),
+                }
                 self._pending_announcements.setdefault(track_id, []).append(item)
-                self._prepare_next_announcement()
+                self._synthesis_backlog.append(item)
+                self._start_submitted_synthesis(item)
         elif action == "clear_announcements":
             self._clear_queued_announcements(command.get("track_id"))
         elif action == "play_announcement":
@@ -795,6 +815,8 @@ class MainWindow(QMainWindow):
             and self._transition["track_id"] != track.id
         ):
             self._cancel_transition()
+        if self._defer_track_start(track):
+            return
         try:
             self.player.play(track.path)
         except Exception as exc:
@@ -828,7 +850,7 @@ class MainWindow(QMainWindow):
     def _announcement_ramp_seconds(speech_duration):
         return min(3.0, max(0.75, speech_duration * 0.25))
 
-    def _synthesize_announcements(self, items, transition):
+    def _synthesize_announcements(self, items, transition, prequeue=False):
         ready = []
         for item in items:
             try:
@@ -842,8 +864,135 @@ class MainWindow(QMainWindow):
                 "items": ready,
                 "track_id": items[0]["track_id"],
                 "transition": transition,
+                "prequeue": prequeue,
             }
         )
+
+    def _track_synthesis_pending(self, track_id):
+        if self._pending_announcements.get(track_id):
+            return True
+        return any(item["track_id"] == track_id for item in self._synthesis_backlog)
+
+    def _defer_track_start(self, track):
+        if self._deferred_track is not None or self._transition or self._announcement_active:
+            return False
+        ready = self._ready_announcements.get(track.id, [])
+        prepared = self._prepared_transition
+        if prepared and prepared["track_id"] == track.id:
+            ready = prepared["items"]
+        pending = self._track_synthesis_pending(track.id)
+        if not ready and not pending:
+            return False
+        self._deferred_track = track
+        self._play_started = None
+        if pending:
+            self.statusBar().showMessage("Preparing DJ announcement before playback…")
+            return True
+        if prepared:
+            self._prepared_transition = None
+        else:
+            self._ready_announcements.pop(track.id, None)
+        self._begin_announcement(ready)
+        return True
+
+    def _start_deferred_track(self):
+        track = self._deferred_track
+        self._deferred_track = None
+        if track is not None:
+            self.play_track(track)
+
+    def _start_submitted_synthesis(self, item=None):
+        if self._synthesis_process is not None:
+            if item is not None:
+                self._synthesis_jobs.put(item)
+            return
+        if not self._synthesis_backlog:
+            return
+        from ..tts_worker import serve
+
+        context = multiprocessing.get_context("spawn")
+        self._synthesis_jobs = context.Queue()
+        self._synthesis_results, writer = context.Pipe(duplex=False)
+        self._synthesis_process = context.Process(
+            target=serve,
+            args=(self._synthesis_jobs, writer),
+            daemon=True,
+        )
+        self._synthesis_process.start()
+        writer.close()
+        for queued in self._synthesis_backlog:
+            self._synthesis_jobs.put(queued)
+        self._synthesis_active = True
+        self._synthesis_notifier = QSocketNotifier(
+            self._synthesis_results.fileno(),
+            QSocketNotifier.Read,
+            self,
+        )
+        self._synthesis_notifier.activated.connect(self._read_synthesis_results)
+        self._synthesis_notifier.setEnabled(True)
+
+    def _complete_synthesis_item(self, completed):
+        token = completed["token"]
+        self._synthesis_backlog = [
+            item for item in self._synthesis_backlog if item["token"] != token
+        ]
+        track_id = completed["track_id"]
+        pending = self._pending_announcements.get(track_id, [])
+        pending = [item for item in pending if item["token"] != token]
+        if pending:
+            self._pending_announcements[track_id] = pending
+        else:
+            self._pending_announcements.pop(track_id, None)
+
+    def _read_synthesis_results(self):
+        connection = self._synthesis_results
+        while connection is not None and connection.poll():
+            payload = connection.recv()
+            if payload.get("worker_done"):
+                self._close_synthesis_worker()
+                if self._synthesis_backlog:
+                    self._start_submitted_synthesis()
+                return
+            item = payload["item"]
+            ready = []
+            if "wav" in payload:
+                ready = [
+                    {
+                        "track_id": item["track_id"],
+                        "wav": payload["wav"],
+                        "duration": payload["duration"],
+                    }
+                ]
+            else:
+                log.warning("Queued announcement failed: %s", payload["error"])
+            self._on_announcement_ready(
+                {
+                    "items": ready,
+                    "track_id": item["track_id"],
+                    "transition": False,
+                    "prequeue": item["token"],
+                }
+            )
+
+    def _close_synthesis_worker(self):
+        if self._synthesis_notifier is not None:
+            self._synthesis_notifier.setEnabled(False)
+            self._synthesis_notifier.deleteLater()
+        if self._synthesis_results is not None:
+            self._synthesis_results.close()
+        if self._synthesis_jobs is not None:
+            self._synthesis_jobs.close()
+        if self._synthesis_process is not None:
+            self._synthesis_process.join(timeout=1)
+            if self._synthesis_process.is_alive():
+                self._synthesis_process.terminate()
+                self._synthesis_process.join()
+        self._synthesis_notifier = None
+        self._synthesis_results = None
+        self._synthesis_jobs = None
+        self._synthesis_process = None
+        self._synthesis_active = False
+        release_reverb()
 
     def _trigger_queued_announcements(self, track):
         if self._transition:
@@ -857,10 +1006,9 @@ class MainWindow(QMainWindow):
             self._prepared_transition = None
             self._begin_announcement(self._transition["items"])
             return
-        items = self._pending_announcements.pop(track.id, [])
+        items = self._ready_announcements.pop(track.id, [])
         if items:
-            self._announcement_backlog.extend(items)
-            self._start_next_queued_announcement()
+            self._begin_announcement(items)
         self._prepare_next_announcement()
 
     def _next_sequential_track(self):
@@ -876,20 +1024,20 @@ class MainWindow(QMainWindow):
         return None
 
     def _prepare_next_announcement(self):
-        if self._prepared_transition or self._preparing_track_id is not None or self._transition:
+        if self._prepared_transition or self._transition:
             return
         track = self._next_sequential_track()
         if track is None:
             return
-        items = self._pending_announcements.pop(track.id, [])
+        items = self._ready_announcements.pop(track.id, [])
         if not items:
             return
-        self._preparing_track_id = track.id
-        threading.Thread(
-            target=self._synthesize_announcements,
-            args=(items, True),
-            daemon=True,
-        ).start()
+        self._prepared_transition = {
+            "track_id": track.id,
+            "items": items,
+            "duration": sum(item["duration"] for item in items),
+        }
+        self._maybe_start_transition(self.player.position)
 
     def _start_next_queued_announcement(self):
         if self._announcement_active or not self._announcement_backlog:
@@ -911,6 +1059,30 @@ class MainWindow(QMainWindow):
 
     def _on_announcement_ready(self, payload):
         items = payload["items"]
+        if payload.get("prequeue"):
+            track_id = payload["track_id"]
+            token = payload["prequeue"]
+            if token != (
+                self._synthesis_generation,
+                self._track_synthesis_generations.get(track_id, 0),
+            ):
+                items = []
+            self._complete_synthesis_item({"track_id": track_id, "token": token})
+            if items:
+                self._ready_announcements.setdefault(track_id, []).extend(items)
+            if (
+                self._deferred_track
+                and self._deferred_track.id == track_id
+                and not self._track_synthesis_pending(track_id)
+            ):
+                ready = self._ready_announcements.pop(track_id, [])
+                if ready:
+                    self._begin_announcement(ready)
+                else:
+                    self._start_deferred_track()
+            else:
+                self._prepare_next_announcement()
+            return
         if payload["transition"]:
             track_id = payload["track_id"]
             if self._preparing_track_id != track_id:
@@ -991,6 +1163,9 @@ class MainWindow(QMainWindow):
         self._announcement_items = []
         self._announcement_restore_volume = None
         self._transition = None
+        if self._deferred_track is not None:
+            self._start_deferred_track()
+            return
         if self._current is not None:
             self._trigger_queued_announcements(self._current)
         self._start_next_queued_announcement()
@@ -1039,10 +1214,20 @@ class MainWindow(QMainWindow):
 
     def _clear_queued_announcements(self, track_id=None):
         if track_id is None:
+            self._synthesis_generation += 1
             self._pending_announcements.clear()
+            self._ready_announcements.clear()
+            self._synthesis_backlog.clear()
             self._announcement_backlog.clear()
         else:
+            self._track_synthesis_generations[track_id] = (
+                self._track_synthesis_generations.get(track_id, 0) + 1
+            )
             self._pending_announcements.pop(track_id, None)
+            self._ready_announcements.pop(track_id, None)
+            self._synthesis_backlog = [
+                item for item in self._synthesis_backlog if item["track_id"] != track_id
+            ]
             self._announcement_backlog = [
                 item for item in self._announcement_backlog if item["track_id"] != track_id
             ]
@@ -1063,6 +1248,14 @@ class MainWindow(QMainWindow):
         ):
             self._cancel_transition()
             self._prepared_transition = None
+        if not self._synthesis_backlog and self._synthesis_process is not None:
+            self._close_synthesis_worker()
+        if (
+            self._deferred_track
+            and not self._announcement_speaking
+            and track_id in (None, self._deferred_track.id)
+        ):
+            self._start_deferred_track()
 
     def _queue_index(self):
         if self._current is None:

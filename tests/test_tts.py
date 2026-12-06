@@ -142,3 +142,26 @@ def test_successful_reverb_model_load_is_cached(monkeypatch):
     assert tts._load_reverb(status=statuses.append) is model
     assert len(loads) == 1
     assert statuses == ["Loading Reverb-TTS model…"]
+
+
+def test_release_reverb_clears_model_voice_and_cuda_cache(monkeypatch):
+    monkeypatch.setattr(tts, "_reverb_tts", object())
+    monkeypatch.setattr(tts, "_reverb_model_key", "fp16")
+    monkeypatch.setattr(tts, "_reverb_voice", object())
+    monkeypatch.setattr(tts, "_reverb_voice_key", ("ref", "words", "en"))
+    emptied = []
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(
+            is_available=lambda: True,
+            empty_cache=lambda: emptied.append(True),
+        )
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+
+    tts.release_reverb()
+
+    assert tts._reverb_tts is None
+    assert tts._reverb_model_key is None
+    assert tts._reverb_voice is None
+    assert tts._reverb_voice_key is None
+    assert emptied == [True]

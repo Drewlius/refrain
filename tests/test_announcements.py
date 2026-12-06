@@ -20,6 +20,16 @@ class Volume:
 class DummyWindow:
     def __init__(self):
         self._pending_announcements = {}
+        self._ready_announcements = {}
+        self._synthesis_backlog = []
+        self._synthesis_active = False
+        self._synthesis_process = None
+        self._synthesis_jobs = None
+        self._synthesis_results = None
+        self._synthesis_notifier = None
+        self._synthesis_generation = 0
+        self._track_synthesis_generations = {}
+        self._deferred_track = None
         self._announcement_backlog = []
         self._announcement_active = False
         self._announcement_speaking = False
@@ -37,6 +47,8 @@ class DummyWindow:
         self.volume = Volume()
         self.player = SimpleNamespace(position=0.0, duration=10.0)
         self.starts = 0
+        self.begun = []
+        self.messages = []
 
     def _start_next_queued_announcement(self):
         self.starts += 1
@@ -50,11 +62,32 @@ class DummyWindow:
     def _next_sequential_track(self):
         return MainWindow._next_sequential_track(self)
 
-    def _synthesize_announcements(self, items, transition):
-        MainWindow._synthesize_announcements(self, items, transition)
+    def _synthesize_announcements(self, items, transition, prequeue=False):
+        MainWindow._synthesize_announcements(self, items, transition, prequeue)
 
     def _maybe_start_transition(self, position):
         MainWindow._maybe_start_transition(self, position)
+
+    def _track_synthesis_pending(self, track_id):
+        return MainWindow._track_synthesis_pending(self, track_id)
+
+    def _start_submitted_synthesis(self, item=None):
+        MainWindow._start_submitted_synthesis(self, item)
+
+    def _complete_synthesis_item(self, completed):
+        MainWindow._complete_synthesis_item(self, completed)
+
+    def _defer_track_start(self, track):
+        return MainWindow._defer_track_start(self, track)
+
+    def _start_deferred_track(self):
+        MainWindow._start_deferred_track(self)
+
+    def _begin_announcement(self, items, already_ducked=False):
+        self.begun.append(items)
+
+    def statusBar(self):
+        return SimpleNamespace(showMessage=self.messages.append)
 
 
 class ReadyWindow(DummyWindow):
@@ -98,35 +131,39 @@ def ready(track_id, duration=1.0):
 
 def test_track_start_consumes_only_that_tracks_announcements():
     window = DummyWindow()
-    window._pending_announcements[5] = [item(5, "first"), item(5, "second")]
-    window._pending_announcements[6] = [item(6, "other")]
+    window._ready_announcements[5] = [ready(5), ready(5)]
+    window._ready_announcements[6] = [ready(6)]
 
     MainWindow._trigger_queued_announcements(window, SimpleNamespace(id=5))
 
-    assert [entry["text"] for entry in window._announcement_backlog] == ["first", "second"]
-    assert 5 not in window._pending_announcements
-    assert len(window._pending_announcements[6]) == 1
-    assert window.starts == 1
+    assert len(window.begun[0]) == 2
+    assert 5 not in window._ready_announcements
+    assert len(window._ready_announcements[6]) == 1
 
     MainWindow._trigger_queued_announcements(window, SimpleNamespace(id=5))
-    assert len(window._announcement_backlog) == 2
-    assert window.starts == 1
+    assert len(window.begun) == 1
 
 
 def test_clear_announcements_by_track_and_all():
     window = DummyWindow()
     window._pending_announcements = {5: [item(5, "pending")], 6: [item(6, "other")]}
     window._announcement_backlog = [item(5, "waiting"), item(6, "other")]
+    window._synthesis_backlog = [item(5, "queued"), item(6, "other")]
+    window._ready_announcements = {5: [ready(5)], 6: [ready(6)]}
     window._prepared_transition = {"track_id": 5, "items": [ready(5)], "duration": 1.0}
 
     MainWindow._clear_queued_announcements(window, 5)
     assert list(window._pending_announcements) == [6]
     assert [entry["track_id"] for entry in window._announcement_backlog] == [6]
+    assert [entry["track_id"] for entry in window._synthesis_backlog] == [6]
+    assert list(window._ready_announcements) == [6]
     assert window._prepared_transition is None
 
     window._prepared_transition = {"track_id": 6, "items": [ready(6)], "duration": 1.0}
     MainWindow._clear_queued_announcements(window)
     assert window._pending_announcements == {}
+    assert window._ready_announcements == {}
+    assert window._synthesis_backlog == []
     assert window._announcement_backlog == []
     assert window._prepared_transition is None
 
@@ -159,40 +196,65 @@ def test_immediate_announcement_uses_u_shaped_volume_envelope(monkeypatch):
     assert not window._announcement_active
 
 
-def test_next_track_announcement_is_prepared_before_transition(monkeypatch):
+def test_submissions_store_generated_wavs_for_playback():
     window = DummyWindow()
+    submitted = []
+    window._start_submitted_synthesis = submitted.append
+
+    MainWindow._on_control_command(
+        window, {"action": "queue_announcement", "track_id": 2, "text": "next"}
+    )
+    MainWindow._on_control_command(
+        window, {"action": "queue_announcement", "track_id": 2, "text": "later"}
+    )
+    assert len(submitted) == 2
+    assert len(window._synthesis_backlog) == 2
+
+    for item in submitted:
+        MainWindow._on_announcement_ready(
+            window,
+            {
+                "items": [ready(2, 4.0)],
+                "track_id": 2,
+                "transition": False,
+                "prequeue": item["token"],
+            },
+        )
+
+    assert len(window._ready_announcements[2]) == 2
+    assert window._synthesis_backlog == []
+    assert window._pending_announcements == {}
+
     first = SimpleNamespace(id=1, path="/first")
     second = SimpleNamespace(id=2, path="/second")
     window._current = first
     window._queue = [first, second]
     window._queue_index = lambda: 0
-    window._pending_announcements[2] = [item(2, "next")]
-    window._bridge = SimpleNamespace(
-        announcement_ready=SimpleNamespace(
-            emit=lambda payload: MainWindow._on_announcement_ready(window, payload)
-        )
-    )
-    monkeypatch.setattr(
-        main_window,
-        "synthesize_announcement",
-        lambda text: ("reverb", "/tmp/prepared.wav", 4.0),
-    )
-
-    class ImmediateThread:
-        def __init__(self, target, args, daemon):
-            self.target = target
-            self.args = args
-
-        def start(self):
-            self.target(*self.args)
-
-    monkeypatch.setattr(main_window.threading, "Thread", ImmediateThread)
-    MainWindow._prepare_next_announcement(window)
-
+    window._prepare_next_announcement = lambda: MainWindow._prepare_next_announcement(window)
+    window._prepare_next_announcement()
     assert window._prepared_transition["track_id"] == 2
-    assert window._prepared_transition["duration"] == 4.0
-    assert window._prepared_transition["items"][0]["wav"] == "/tmp/prepared.wav"
-    assert window._pending_announcements == {}
+    assert window._prepared_transition["duration"] == 8.0
+
+
+def test_first_track_waits_for_submitted_announcement():
+    window = DummyWindow()
+    track = SimpleNamespace(id=5, path="/song.mp3")
+    window._pending_announcements[5] = [item(5, "intro")]
+    window._record_play = lambda: None
+    window.scrobbler = SimpleNamespace(track_stopped=lambda: None)
+    played = []
+    window.player = SimpleNamespace(play=played.append)
+
+    MainWindow.play_track(window, track, queue=[track])
+
+    assert played == []
+    assert window._deferred_track is track
+    assert window.messages == ["Preparing DJ announcement before playback…"]
+
+    started = []
+    window.play_track = started.append
+    MainWindow._start_deferred_track(window)
+    assert started == [track]
 
 
 def test_transition_ramp_starts_near_track_end_and_speaks_low(monkeypatch):

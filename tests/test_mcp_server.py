@@ -2,7 +2,7 @@
 
 import json
 
-from refrain import control, mcp_server, tts
+from refrain import control, mcp_server, tts_worker
 
 
 class FakeLibrary:
@@ -75,16 +75,11 @@ def test_native_announcement_queue_commands(monkeypatch):
 def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
     sent = []
     monkeypatch.setattr(
-        tts,
-        "synthesize_announcement",
+        tts_worker,
+        "isolated_announcement",
         lambda text: ("reverb", "/tmp/announcement.wav", 1.25),
     )
     monkeypatch.setattr(control, "send_command", sent.append)
-    monkeypatch.setattr(
-        tts,
-        "play_wav",
-        lambda wav: (_ for _ in ()).throw(AssertionError("MCP must not own playback")),
-    )
 
     result = json.loads(mcp_server.announce("Use app playback"))
 

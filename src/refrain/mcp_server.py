@@ -240,10 +240,10 @@ def play_file(path: str) -> str:
 def announce(text: str) -> str:
     """Speak a short one-off interruption immediately.
     The running app ducks the music and restores the previous volume."""
-    from .tts import synthesize_announcement
+    from .tts_worker import isolated_announcement
 
     try:
-        engine, wav, duration = synthesize_announcement(text)
+        engine, wav, duration = isolated_announcement(text)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
