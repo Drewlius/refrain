@@ -35,6 +35,24 @@ def test_scan_indexes_and_does_not_copy(tmp_path):
 
 
 @requires_ffmpeg
+def test_scan_excludes_identical_metadata_duplicates(tmp_path):
+    music = tmp_path / "music"
+    first = make_audio(music / "a.flac")
+    second = make_audio(music / "b.flac")
+    write_tags(first, _tags("Same Song", artist="Same Artist", album="Same Album"))
+    write_tags(second, _tags("Same Song", artist="Same Artist", album="Same Album"))
+    lib = Library(tmp_path / "library.db")
+
+    lib.scan([music])
+
+    assert [Path(track.path).name for track in lib.tracks()] == ["a.flac"]
+
+    write_tags(second, _tags("Different Song", artist="Same Artist", album="Same Album"))
+    lib.scan([music])
+    assert len(lib.tracks()) == 2
+
+
+@requires_ffmpeg
 def test_rescan_is_incremental(tmp_path):
     music = tmp_path / "music"
     path = make_audio(music / "a.flac")

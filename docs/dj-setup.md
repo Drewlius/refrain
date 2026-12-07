@@ -173,12 +173,12 @@ With Refrain running, ask your agent to:
 
 1. Call `list_playlists`.
 2. Call `search_tracks` and show a few results.
-3. Call `playback_status`.
+3. Call `app_status` and confirm it reports ready.
 4. Call `announce` with a short test sentence.
 
 `list_playlists` and `search_tracks` only need the database. Playback, queue, volume ducking, and `playback_status` need the Refrain app running.
 
-To start music, the agent should use `play_playlist` or `play_tracks`. `playback_control play` only resumes the existing queue.
+To check whether Refrain is ready, the agent can call `app_status`. To start music, use `play_playlist` or `play_tracks`. `play_or_pause` toggles the current playback.
 
 For a one-off immediate interruption, the agent can call `announce`. Refrain ramps the music down, speaks, then restores the previous volume.
 

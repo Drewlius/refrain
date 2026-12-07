@@ -12,16 +12,21 @@ from PySide6.QtCore import (
     QEasingCurve,
     QModelIndex,
     QObject,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QRunnable,
     QSize,
     QSocketNotifier,
     Qt,
     QThread,
+    QThreadPool,
     QTimeLine,
     QTimer,
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -31,6 +36,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -47,7 +53,6 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
-    QTableView,
     QVBoxLayout,
     QWidget,
 )
@@ -59,10 +64,11 @@ from ..scrobbler import Scrobbler, qualifies_for_scrobble
 from ..tags import read_tags, write_tags
 from ..theme import THEMES, apply_theme
 from ..tts import play_wav, release_reverb, synthesize_announcement
-from .covers import cover_icon, cover_pixmap
+from .covers import cover_image, cover_pixmap, cover_source, fallback_icon
 from .eq_dialog import EqualizerDialog
 from .settings_dialog import SettingsDialog
 from .tag_editor import TagEditorDialog
+from .track_table import TrackTableView
 
 log = logging.getLogger(__name__)
 
@@ -158,12 +164,27 @@ class ScanWorker(QThread):
             self.finished_scan.emit(0, 0)
 
 
+class AlbumCoverWorker(QRunnable):
+    def __init__(self, bridge, generation, path, text, size):
+        super().__init__()
+        self.bridge = bridge
+        self.generation = generation
+        self.path = path
+        self.text = text
+        self.size = size
+
+    def run(self):
+        image = cover_image(self.path, self.text, self.size)
+        self.bridge.album_cover_ready.emit(self.generation, self.path, image)
+
+
 class _Bridge(QObject):
     """Marshals mpv-thread and D-Bus-thread callbacks onto the Qt thread."""
 
     player_event = Signal(str, object)
     mpris_action = Signal(str, object)
     announcement_ready = Signal(object)
+    album_cover_ready = Signal(int, str, object)
 
 
 class MainWindow(QMainWindow):
@@ -180,6 +201,12 @@ class MainWindow(QMainWindow):
         self._repeat = "None"  # None | All | One
         self._seeking = False
         self._scan_worker = None
+        self._cover_pool = QThreadPool(self)
+        self._cover_pool.setMaxThreadCount(2)
+        self._album_cover_generation = 0
+        self._album_cover_items = {}
+        self._cover_animation = None
+        self._floating_cover = None
         self._really_quit = False
         self._view_playlist = None  # playlist id when viewing a playlist
         self._play_started = None  # (track, monotonic) for play-history tracking
@@ -215,6 +242,7 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self._wire_events()
         self._restore_settings()
+        self._apply_background_settings()
         self.refresh_library()
         self.refresh_playlists()
         self._control = ControlServer(self)
@@ -316,7 +344,7 @@ class MainWindow(QMainWindow):
         content.addWidget(self.search)
 
         self.model = TracksModel(self)
-        self.table = QTableView()
+        self.table = TrackTableView()
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -373,14 +401,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Add a folder to get started.")
 
     def show_view(self, key):
+        self._cancel_cover_animation()
         self._nav_buttons[key].setChecked(True)
         self._view_playlist = None
         self.playlists_list.clearSelection()
         self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2}[key])
-        if key == "albums":
-            self._refresh_albums()
-        elif key == "artists":
-            self._refresh_artists()
         self.refresh_library()
 
     # ------------------------------------------------------------------ playlists
@@ -447,8 +472,76 @@ class MainWindow(QMainWindow):
                 self.settings.value("listenbrainz/token", ""),
                 self.settings.value("listenbrainz/enabled", True, type=bool),
             )
+            self._apply_background_settings()
+
+    def _apply_background_settings(self):
+        self.table.configure_background(
+            self.settings.value("library/background_enabled", False, type=bool),
+            self.settings.value("library/background_size", 100, type=int),
+            self.settings.value("library/background_opacity", 30, type=int),
+        )
+        self._update_track_background()
+
+    def _update_track_background(self, animate=False):
+        if self._current is not None:
+            image = cover_source(self._current.path, self._current.album or self._current.title)
+            self.table.set_background_source(image)
+            if animate:
+                self._animate_track_cover(image)
+
+    def _animate_track_cover(self, image):
+        self._cancel_cover_animation()
+        if not self.table.background_enabled or self.views.currentIndex() != 0:
+            return
+        parent = self.centralWidget()
+        start = self.cover_label.geometry()
+        start.moveTopLeft(self.cover_label.mapTo(parent, QPoint(0, 0)))
+        target = self.table.background_rectangle()
+        target.moveTopLeft(self.table.viewport().mapTo(parent, target.topLeft()))
+        if target.width() < 1 or target.height() < 1:
+            return
+
+        floating = QLabel(parent)
+        floating.setPixmap(QPixmap.fromImage(image))
+        floating.setScaledContents(True)
+        floating.setGeometry(start)
+        floating.setAttribute(Qt.WA_TransparentForMouseEvents)
+        effect = QGraphicsOpacityEffect(floating)
+        floating.setGraphicsEffect(effect)
+        floating.show()
+        floating.raise_()
+
+        geometry = QPropertyAnimation(floating, b"geometry", self)
+        geometry.setDuration(550)
+        geometry.setStartValue(start)
+        geometry.setEndValue(target)
+        geometry.setEasingCurve(QEasingCurve.InOutCubic)
+        opacity = QPropertyAnimation(effect, b"opacity", self)
+        opacity.setDuration(550)
+        opacity.setStartValue(1.0)
+        opacity.setKeyValueAt(0.75, 1.0)
+        opacity.setEndValue(0.0)
+        self._cover_animation = QParallelAnimationGroup(self)
+        self._cover_animation.addAnimation(geometry)
+        self._cover_animation.addAnimation(opacity)
+        self._floating_cover = floating
+        self._cover_animation.finished.connect(self._finish_cover_animation)
+        self._cover_animation.start()
+
+    def _finish_cover_animation(self):
+        if self._floating_cover is not None:
+            self._floating_cover.deleteLater()
+        self._floating_cover = None
+        self._cover_animation = None
+
+    def _cancel_cover_animation(self):
+        if self._cover_animation is not None:
+            self._cover_animation.stop()
+            self._finish_cover_animation()
 
     def _refresh_albums(self):
+        self._album_cover_generation += 1
+        self._album_cover_items = {}
         self.albums_grid.clear()
         albums = {}
         for track in self.model.tracks:
@@ -456,11 +549,27 @@ class MainWindow(QMainWindow):
             albums.setdefault(key, track)
         for (album, artist), track in sorted(albums.items(), key=lambda kv: kv[0][0].lower()):
             item = QListWidgetItem(f"{album}\n{artist or 'Unknown Artist'}")
-            item.setIcon(cover_icon(track.path, album, 150))
+            item.setIcon(fallback_icon(album, 150))
             item.setData(Qt.UserRole, album)
             item.setTextAlignment(Qt.AlignHCenter)
             item.setToolTip(track.path)
             self.albums_grid.addItem(item)
+            self._album_cover_items.setdefault(track.path, []).append(item)
+            self._cover_pool.start(
+                AlbumCoverWorker(
+                    self._bridge,
+                    self._album_cover_generation,
+                    track.path,
+                    album,
+                    150,
+                )
+            )
+
+    def _on_album_cover(self, generation, path, image):
+        if generation != self._album_cover_generation:
+            return
+        for item in self._album_cover_items.get(path, []):
+            item.setIcon(QIcon(QPixmap.fromImage(image)))
 
     def _refresh_artists(self):
         self.artists_list.clear()
@@ -593,6 +702,7 @@ class MainWindow(QMainWindow):
         self._bridge.player_event.connect(self._on_player_event)
         self._bridge.mpris_action.connect(self._on_mpris_action)
         self._bridge.announcement_ready.connect(self._on_announcement_ready)
+        self._bridge.album_cover_ready.connect(self._on_album_cover)
         self.player.on_event = lambda name, value: self._bridge.player_event.emit(name, value)
         self.scrobbler.on_status = lambda msg: self._bridge.player_event.emit("status", msg)
         self.mpris.callbacks = {
@@ -685,6 +795,8 @@ class MainWindow(QMainWindow):
     def _on_control_command(self, command):
         """Commands from the MCP server via the local control socket."""
         action = command.get("action")
+        if action == "ping":
+            return
         if action == "refresh_playlists":
             self.refresh_playlists()
         elif action == "queue_announcement":
@@ -826,6 +938,7 @@ class MainWindow(QMainWindow):
         self.title_label.setText(track.title)
         self.artist_label.setText(" · ".join(x for x in (track.artist, track.album) if x))
         self.cover_label.setPixmap(cover_pixmap(track.path, track.album or track.title, 56))
+        self._update_track_background(animate=True)
         self.setWindowTitle(f"{track.title} — {APP_NAME}")
         self.tray.setToolTip(f"{track.title} — {track.artist}")
         self.duration_label.setText(format_duration(track.duration))

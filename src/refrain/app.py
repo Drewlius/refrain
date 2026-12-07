@@ -7,23 +7,11 @@ from . import APP_NAME
 
 
 def _make_icon():
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+    from pathlib import Path
 
-    pixmap = QPixmap(64, 64)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setBrush(QColor("#8b7cf6"))
-    painter.setPen(Qt.NoPen)
-    painter.drawRoundedRect(0, 0, 64, 64, 14, 14)
-    painter.setPen(QColor("#ffffff"))
-    painter.setBrush(QColor("#ffffff"))
-    painter.drawEllipse(14, 40, 16, 12)
-    painter.drawRect(26, 14, 4, 32)
-    painter.drawRect(26, 14, 22, 6)
-    painter.end()
-    return QIcon(pixmap)
+    from PySide6.QtGui import QIcon
+
+    return QIcon(str(Path(__file__).with_name("refrain.svg")))
 
 
 def main():

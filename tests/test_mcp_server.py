@@ -1,13 +1,15 @@
 """MCP playlist change notifications."""
 
 import json
+from types import SimpleNamespace
 
-from refrain import control, mcp_server, tts_worker
+from refrain import mcp_server, tts_worker
 
 
 class FakeLibrary:
     def __init__(self):
         self.added = None
+        self.removed = None
         self.deleted = None
 
     def create_playlist(self, name):
@@ -15,6 +17,9 @@ class FakeLibrary:
 
     def add_to_playlist(self, playlist_id, track_ids):
         self.added = (playlist_id, track_ids)
+
+    def remove_from_playlist(self, playlist_id, track_ids):
+        self.removed = (playlist_id, track_ids)
 
     def delete_playlist(self, playlist_id):
         self.deleted = playlist_id
@@ -27,18 +32,21 @@ def test_playlist_tools_notify_running_app(monkeypatch):
     library = FakeLibrary()
     sent = []
     monkeypatch.setattr(mcp_server, "_lib", lambda: library)
-    monkeypatch.setattr(control, "send_command", sent.append)
+    monkeypatch.setattr(mcp_server, "send_command", sent.append)
 
     created = json.loads(mcp_server.create_playlist("Favourites", [1, 2]))
     added = json.loads(mcp_server.add_tracks_to_playlist(7, [3]))
+    removed = json.loads(mcp_server.remove_tracks_from_playlist(7, [3]))
     deleted = json.loads(mcp_server.delete_playlist(7))
 
     assert created == {"id": 7, "name": "Favourites", "tracks_added": 2}
     assert library.added == (7, [3])
+    assert library.removed == (7, [3])
     assert library.deleted == 7
     assert added == {"added": 1}
+    assert removed == {"removed": 1}
     assert deleted == {"deleted": 7}
-    assert sent == [{"action": "refresh_playlists"}] * 3
+    assert sent == [{"action": "refresh_playlists"}] * 4
 
 
 def test_playlist_tools_work_when_app_is_not_running(monkeypatch):
@@ -47,14 +55,14 @@ def test_playlist_tools_work_when_app_is_not_running(monkeypatch):
     def unavailable(command):
         raise ConnectionRefusedError("Refrain is not running")
 
-    monkeypatch.setattr(control, "send_command", unavailable)
+    monkeypatch.setattr(mcp_server, "send_command", unavailable)
     assert json.loads(mcp_server.create_playlist("Offline"))["id"] == 7
 
 
 def test_native_announcement_queue_commands(monkeypatch):
     sent = []
     monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
-    monkeypatch.setattr(control, "send_command", sent.append)
+    monkeypatch.setattr(mcp_server, "send_command", sent.append)
 
     queued = json.loads(mcp_server.queue_announcement("Next up", 1))
     cleared_track = json.loads(mcp_server.clear_announcements(1))
@@ -79,7 +87,7 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
         "isolated_announcement",
         lambda text: ("reverb", "/tmp/announcement.wav", 1.25),
     )
-    monkeypatch.setattr(control, "send_command", sent.append)
+    monkeypatch.setattr(mcp_server, "send_command", sent.append)
 
     result = json.loads(mcp_server.announce("Use app playback"))
 
@@ -95,3 +103,60 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
 
 def test_blocking_wait_tool_is_not_exposed():
     assert not hasattr(mcp_server, "wait_for_track_end")
+
+
+def test_removed_tools_are_not_exposed():
+    assert not hasattr(mcp_server, "play_file")
+    assert not hasattr(mcp_server, "library_stats")
+
+
+def test_playback_control_uses_explicit_actions(monkeypatch):
+    calls = []
+    monkeypatch.setattr(mcp_server, "_mpris_call", lambda method: calls.append(method))
+
+    assert json.loads(mcp_server.playback_control("play_or_pause")) == {"ok": "play_or_pause"}
+    assert json.loads(mcp_server.playback_control("next_track")) == {"ok": "next_track"}
+    assert calls == ["PlayPause", "Next"]
+    invalid = json.loads(mcp_server.playback_control("play"))
+    assert invalid["valid"] == [
+        "play_or_pause",
+        "next_track",
+        "previous_track",
+        "stop_track",
+    ]
+
+
+def test_app_status_checks_mpris_and_control(monkeypatch):
+    sent = []
+    monkeypatch.setattr(mcp_server, "_mpris_get", lambda name: "Paused")
+    monkeypatch.setattr(mcp_server, "send_command", sent.append)
+
+    result = json.loads(mcp_server.app_status())
+
+    assert result == {"running": True, "ready": True, "playback_status": "Paused"}
+    assert sent == [{"action": "ping"}]
+
+
+def test_track_responses_include_play_counts(monkeypatch):
+    track = SimpleNamespace(
+        id=1,
+        title="Song",
+        artist="Artist",
+        album="Album",
+        genre="Genre",
+        year="2020",
+        duration=100.0,
+        path="/song.mp3",
+    )
+
+    class LibraryWithCounts(FakeLibrary):
+        def tracks(self, query):
+            return [track]
+
+        def play_counts(self):
+            return {1: (3, 123)}
+
+    monkeypatch.setattr(mcp_server, "_lib", lambda: LibraryWithCounts())
+    result = json.loads(mcp_server.search_tracks("Song"))
+
+    assert result[0]["plays"] == 3

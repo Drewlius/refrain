@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
 )
 
@@ -56,12 +57,42 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.verify_result)
         self.validated.connect(self._validated)
 
+        layout.addWidget(self._build_background_group())
         layout.addWidget(self._build_voice_group())
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _build_background_group(self):
+        group = QGroupBox("All Music background")
+        form = QFormLayout(group)
+        self.background_enabled = QCheckBox("Show current album art behind tracks")
+        self.background_enabled.setChecked(
+            self.settings.value("library/background_enabled", False, type=bool)
+        )
+        form.addRow(self.background_enabled)
+
+        self.background_size = QSpinBox()
+        self.background_size.setRange(25, 100)
+        self.background_size.setSuffix("%")
+        self.background_size.setValue(self.settings.value("library/background_size", 100, type=int))
+        form.addRow("Artwork size", self.background_size)
+
+        self.background_opacity = QSpinBox()
+        self.background_opacity.setRange(0, 100)
+        self.background_opacity.setSuffix("%")
+        self.background_opacity.setValue(
+            self.settings.value("library/background_opacity", 30, type=int)
+        )
+        form.addRow("Artwork opacity", self.background_opacity)
+
+        for widget in (self.background_size, self.background_opacity):
+            widget.setEnabled(self.background_enabled.isChecked())
+        self.background_enabled.toggled.connect(self.background_size.setEnabled)
+        self.background_enabled.toggled.connect(self.background_opacity.setEnabled)
+        return group
 
     def _build_voice_group(self):
         settings = self.settings
@@ -211,5 +242,8 @@ class SettingsDialog(QDialog):
     def _save(self):
         self.settings.setValue("listenbrainz/token", self.token.text().strip())
         self.settings.setValue("listenbrainz/enabled", self.scrobble_enabled.isChecked())
+        self.settings.setValue("library/background_enabled", self.background_enabled.isChecked())
+        self.settings.setValue("library/background_size", self.background_size.value())
+        self.settings.setValue("library/background_opacity", self.background_opacity.value())
         self._save_voice_settings()
         self.accept()

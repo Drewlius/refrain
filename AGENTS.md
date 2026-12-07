@@ -40,5 +40,6 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 - Preserve the user's documentation structure and wording. Make targeted edits, verify claims against the implementation, and omit filler.
 - Exercise UI layouts with long content and interactive paths with realistic state before calling them verified.
 - Verify empty states and recovery paths. Keep diagnostic output focused on current behavior rather than stale removed workflows.
+- When a diagnostic question confirms a real application failure or shortcoming, proceed directly to the fix and verification without waiting for another prompt.
 - Commit after verified changes (user's implement skill expects it). Run ruff + full pytest before committing.
 - `__pycache__`/`.venv` are gitignored; don't commit generated audio or model weights (Piper voices and the transatlantic reference live in `~/.local/share/refrain/voices`).

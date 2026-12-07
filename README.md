@@ -1,7 +1,7 @@
 [![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain)
 
 # <div align=center>Refrain</div>
-![Refrain hero banner](docs/refrain-hero.png)
+![Refrain hero banner](data/refrain-hero.png)
 A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local-only DJ. Playback and voice generation run on your machine. Your music stays where it is.
 
 ---
@@ -60,6 +60,8 @@ To install the speech engine choose one of or both, I recommend `--with-reverb`:
 On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
 
 ---
+
+![Refrain Example](data/refrain_example.png)
 ## <div align=center> DJ mode</div>
 This is the fun part. Refrain ships a local MCP server (`refrain-mcp`). An AI agent can search your library, create playlists from your listening habits, control the queue, and speak DJ announcements with a Text-To-Speech voice.
 
@@ -117,16 +119,16 @@ Install the `espeak-ng` system package as a fallback. It works without a Python 
 ---
 ### MCP Tools
 ```text
-search_tracks          library_stats         list_playlists
-create_playlist        add_tracks_to_playlist get_playlist
-delete_playlist        top_tracks            play_history
-playback_control       play_file             play_playlist
-play_tracks            playback_status       announce
+search_tracks          list_playlists         app_status
+create_playlist        add_tracks_to_playlist remove_tracks_from_playlist
+get_playlist           delete_playlist        top_tracks
+play_history           playback_control       play_playlist
+play_tracks            playback_status        announce
 queue_announcement     clear_announcements
 ```
 
 #### Notes
-- `play_playlist` and `play_tracks` replace the app's queue. `playback_control play` only resumes the existing queue.
+- `app_status` checks whether Refrain is running and ready for commands. `play_playlist` and `play_tracks` replace the queue. `play_or_pause` toggles playback.
 - `queue_announcement` starts synthesis on submission and stores the WAV. The first song waits for its announcement. Submissions share one isolated worker, which exits after 15 idle seconds and releases its VRAM. Sequential transitions ramp music down to 25 percent, speak, then ramp the next track back up.
 - `clear_announcements` cancels waiting announcements for one track or the whole queue. The native queue is in-memory and clears when Refrain exits.
 - `announce` speaks a one-off interruption immediately.

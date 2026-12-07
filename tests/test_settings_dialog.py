@@ -100,3 +100,21 @@ def test_voice_test_does_not_use_ambiguous_download_load_message(monkeypatch):
         time.sleep(0.01)
     assert dialog.test_button.isEnabled()
     close_dialog(dialog)
+
+
+def test_background_settings_persist_size_and_opacity(monkeypatch):
+    dialog = make_dialog(monkeypatch, "reverb")
+    dialog.background_enabled.setChecked(True)
+    dialog.background_size.setValue(25)
+    dialog.background_opacity.setValue(0)
+
+    dialog._save()
+
+    assert dialog.settings.values["library/background_enabled"] is True
+    assert dialog.settings.values["library/background_size"] == 25
+    assert dialog.settings.values["library/background_opacity"] == 0
+    assert dialog.background_size.minimum() == 25
+    assert dialog.background_size.maximum() == 100
+    assert dialog.background_opacity.minimum() == 0
+    assert dialog.background_opacity.maximum() == 100
+    close_dialog(dialog)

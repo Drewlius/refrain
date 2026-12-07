@@ -195,7 +195,9 @@ class Library:
                 row["path"] for row in self._conn.execute("SELECT path FROM excluded_paths")
             }
         seen = set()
+        seen_metadata = set()
         skipped = 0
+        duplicates = 0
         if progress:
             progress(0, len(files), None)
         for index, path in enumerate(files):
@@ -210,6 +212,11 @@ class Library:
             except Exception:
                 skipped += 1
                 continue
+            metadata = (tags.title, tags.artist, tags.album, tags.duration)
+            if metadata in seen_metadata:
+                duplicates += 1
+                continue
+            seen_metadata.add(metadata)
             seen.add(resolved)
             previous = known.get(resolved)
             if previous and previous[0] == stat.st_mtime and previous[1] == stat.st_size:
@@ -222,6 +229,8 @@ class Library:
         self._prune_missing(seen, roots)
         if skipped:
             log.info("Skipped %d unreadable audio files", skipped)
+        if duplicates:
+            log.info("Skipped %d duplicate audio files", duplicates)
         return added, updated
 
     def _upsert(self, path, tags, mtime, size):

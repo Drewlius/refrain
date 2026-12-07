@@ -11,6 +11,7 @@ import logging
 
 from mcp.server.mcpserver import MCPServer
 
+from .control import send_command
 from .library import Library
 
 log = logging.getLogger(__name__)
@@ -20,10 +21,11 @@ server = MCPServer(
     instructions=(
         "Control the Refrain music player. Search the local library, create and "
         "edit playlists (the app picks up changes automatically), and control "
-        "playback of the running app. Start playlists with play_playlist, not "
-        "playback_control play. For song introductions or track commentary, "
-        "use queue_announcement before playback; it is non-blocking and fires "
-        "at track start. Use announce for a one-off immediate interruption."
+        "playback of the running app. Use app_status to check app readiness. "
+        "Start playlists with play_playlist or tracks with play_tracks. Use "
+        "play_or_pause to toggle playback. For song introductions or track "
+        "commentary, use queue_announcement before playback; it is non-blocking "
+        "and fires at track start. Use announce for an immediate interruption."
     ),
 )
 
@@ -37,7 +39,7 @@ def _lib():
     return _library
 
 
-def _track_dict(track):
+def _track_dict(track, plays=0):
     return {
         "id": track.id,
         "title": track.title,
@@ -47,7 +49,14 @@ def _track_dict(track):
         "year": track.year,
         "duration": track.duration,
         "path": track.path,
+        "plays": plays,
     }
+
+
+def _track_dicts(tracks):
+    tracks = list(tracks)
+    counts = _lib().play_counts()
+    return [_track_dict(track, counts.get(track.id, (0, 0))[0]) for track in tracks]
 
 
 def _mpris_proxy():
@@ -101,6 +110,14 @@ def _mpris_set(name, type_string, value):
     )
 
 
+def _control(command):
+    try:
+        send_command(command)
+    except Exception as exc:
+        return {"error": str(exc), "hint": "Is Refrain running?"}
+    return None
+
+
 # ---------------------------------------------------------------------- library
 
 
@@ -109,20 +126,7 @@ def search_tracks(query: str = "", limit: int = 50) -> str:
     """Search tracks by title, artist, album or genre. Empty query lists all.
     Returns JSON with track IDs for use with the playlist tools."""
     tracks = _lib().tracks(query)[: max(1, min(limit, 500))]
-    return json.dumps([_track_dict(t) for t in tracks])
-
-
-@server.tool()
-def library_stats() -> str:
-    """Return total track count and distinct artists/albums in the library."""
-    tracks = _lib().tracks()
-    return json.dumps(
-        {
-            "tracks": len(tracks),
-            "artists": len({t.artist for t in tracks}),
-            "albums": len({t.album for t in tracks}),
-        }
-    )
+    return json.dumps(_track_dicts(tracks))
 
 
 # ---------------------------------------------------------------------- playlists
@@ -130,12 +134,9 @@ def library_stats() -> str:
 
 def _notify_playlists_changed():
     """Refresh the running app immediately; do nothing if it is not running."""
-    from .control import send_command
-
-    try:
-        send_command({"action": "refresh_playlists"})
-    except OSError as exc:
-        log.debug("Could not notify Refrain of playlist changes: %s", exc)
+    error = _control({"action": "refresh_playlists"})
+    if error:
+        log.debug("Could not notify Refrain of playlist changes: %s", error["error"])
 
 
 @server.tool()
@@ -164,9 +165,17 @@ def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
 
 
 @server.tool()
+def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
+    """Remove tracks from a playlist without deleting audio files."""
+    _lib().remove_from_playlist(playlist_id, track_ids)
+    _notify_playlists_changed()
+    return json.dumps({"removed": len(track_ids)})
+
+
+@server.tool()
 def get_playlist(playlist_id: int) -> str:
     """Return the ordered tracks of a playlist."""
-    return json.dumps([_track_dict(t) for t in _lib().playlist_tracks(playlist_id)])
+    return json.dumps(_track_dicts(_lib().playlist_tracks(playlist_id)))
 
 
 @server.tool()
@@ -185,7 +194,7 @@ def top_tracks(limit: int = 25) -> str:
     return json.dumps(
         [
             dict(
-                _track_dict(row["track"]),
+                _track_dict(row["track"], row["play_count"]),
                 play_count=row["play_count"],
                 last_played=row["last_played"],
             )
@@ -198,7 +207,8 @@ def top_tracks(limit: int = 25) -> str:
 def play_history(limit: int = 50) -> str:
     """Most recent qualified listens (half the track or 4 minutes), newest first."""
     rows = _lib().recent_plays(limit)
-    return json.dumps([dict(_track_dict(row["track"]), played_at=row["played_at"]) for row in rows])
+    tracks = _track_dicts(row["track"] for row in rows)
+    return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
 
 
 # ---------------------------------------------------------------------- playback
@@ -206,14 +216,12 @@ def play_history(limit: int = 50) -> str:
 
 @server.tool()
 def playback_control(action: str) -> str:
-    """Control the running app. action: play, pause, play_pause, next, previous, stop."""
+    """Actions: play_or_pause, next_track, previous_track, stop_track."""
     methods = {
-        "play": "Play",
-        "pause": "Pause",
-        "play_pause": "PlayPause",
-        "next": "Next",
-        "previous": "Previous",
-        "stop": "Stop",
+        "play_or_pause": "PlayPause",
+        "next_track": "Next",
+        "previous_track": "Previous",
+        "stop_track": "Stop",
     }
     if action not in methods:
         return json.dumps({"error": f"unknown action {action!r}", "valid": list(methods)})
@@ -225,15 +233,17 @@ def playback_control(action: str) -> str:
 
 
 @server.tool()
-def play_file(path: str) -> str:
-    """Play a specific local audio file in the running app (by absolute path)."""
-    from pathlib import Path
-
+def app_status() -> str:
+    """Check whether Refrain is running and ready for control commands."""
     try:
-        _mpris_call("OpenUri", Path(path).as_uri())
+        status = _mpris_get("PlaybackStatus")
     except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
-    return json.dumps({"playing": path})
+        return json.dumps({"running": False, "ready": False, "error": str(exc)})
+    error = _control({"action": "ping"})
+    result = {"running": True, "ready": error is None, "playback_status": status}
+    if error:
+        result["error"] = error["error"]
+    return json.dumps(result)
 
 
 @server.tool()
@@ -247,12 +257,9 @@ def announce(text: str) -> str:
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
-    from .control import send_command
-
-    try:
-        send_command({"action": "play_announcement", "wav": wav, "duration": duration})
-    except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    error = _control({"action": "play_announcement", "wav": wav, "duration": duration})
+    if error:
+        return json.dumps(error)
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
 
 
@@ -265,12 +272,9 @@ def queue_announcement(text: str, track_id: int) -> str:
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
         return json.dumps({"error": f"Unknown track ID: {track_id}"})
-    from .control import send_command
-
-    try:
-        send_command({"action": "queue_announcement", "text": text, "track_id": track_id})
-    except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    error = _control({"action": "queue_announcement", "text": text, "track_id": track_id})
+    if error:
+        return json.dumps(error)
     return json.dumps({"queued_for_track": track_id, "text": text, "one_shot": True})
 
 
@@ -278,12 +282,9 @@ def queue_announcement(text: str, track_id: int) -> str:
 def clear_announcements(track_id: int | None = None) -> str:
     """Clear waiting announcements for one track, or all tracks when omitted.
     Does not interrupt an announcement already playing."""
-    from .control import send_command
-
-    try:
-        send_command({"action": "clear_announcements", "track_id": track_id})
-    except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    error = _control({"action": "clear_announcements", "track_id": track_id})
+    if error:
+        return json.dumps(error)
     return json.dumps({"cleared": track_id if track_id is not None else "all"})
 
 
@@ -313,14 +314,10 @@ def playback_status() -> str:
 
 @server.tool()
 def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
-    """Start playing a playlist in the running app, replacing the queue.
-    This (not playback_control play) is how you start a playlist you built."""
-    from .control import send_command
-
-    try:
-        send_command({"action": "play_playlist", "playlist_id": playlist_id})
-    except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    """Start playing a playlist in the running app, replacing the queue."""
+    error = _control({"action": "play_playlist", "playlist_id": playlist_id})
+    if error:
+        return json.dumps(error)
     if shuffle:
         try:
             _mpris_set("Shuffle", "b", True)
@@ -333,12 +330,9 @@ def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
 def play_tracks(track_ids: list[int]) -> str:
     """Play an arbitrary ordered list of track IDs as the queue, without
     needing to create a playlist first."""
-    from .control import send_command
-
-    try:
-        send_command({"action": "play_tracks", "track_ids": track_ids})
-    except Exception as exc:
-        return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
+    error = _control({"action": "play_tracks", "track_ids": track_ids})
+    if error:
+        return json.dumps(error)
     return json.dumps({"queued": len(track_ids)})
 
 
