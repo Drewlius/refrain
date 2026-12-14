@@ -10,7 +10,7 @@ FFMPEG = shutil.which("ffmpeg")
 requires_ffmpeg = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg not installed")
 
 
-def make_audio(path, seconds=1.0, freq=440):
+def make_audio(path, seconds=1.0, freq=440, bitrate=None):
     """Generate a real audio file of the type implied by *path*'s suffix."""
     path.parent.mkdir(parents=True, exist_ok=True)
     codec = {
@@ -33,6 +33,7 @@ def make_audio(path, seconds=1.0, freq=440):
             "-i",
             f"sine=frequency={freq}:duration={seconds}",
             *codec,
+            *(["-b:a", bitrate] if bitrate else []),
             str(path),
         ],
         check=True,

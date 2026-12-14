@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+import pytest
 from conftest import make_audio, requires_ffmpeg
 
 from refrain.library import Library, iter_audio_files
@@ -49,6 +50,42 @@ def test_scan_excludes_identical_metadata_duplicates(tmp_path):
 
     write_tags(second, _tags("Different Song", artist="Same Artist", album="Same Album"))
     lib.scan([music])
+    assert len(lib.tracks()) == 2
+
+
+@requires_ffmpeg
+@pytest.mark.parametrize("higher_quality_first", [False, True])
+def test_scan_keeps_higher_bitrate_cross_format_duplicate(tmp_path, higher_quality_first):
+    music = tmp_path / "music"
+    lower_name = "z.m4a" if higher_quality_first else "a.m4a"
+    higher_name = "a.mp3" if higher_quality_first else "z.mp3"
+    lower = make_audio(music / lower_name, seconds=2.0, bitrate="64k")
+    higher = make_audio(music / higher_name, seconds=2.25, bitrate="320k")
+    tags = _tags("Same Song", artist="Same Artist", album="Same Album")
+    write_tags(lower, tags)
+    write_tags(higher, tags)
+    assert read_tags(lower).duration != read_tags(higher).duration
+    lib = Library(tmp_path / "library.db")
+
+    lib.scan([music])
+
+    assert [Path(track.path).name for track in lib.tracks()] == [higher_name]
+    assert lower.exists()
+    assert higher.exists()
+
+
+@requires_ffmpeg
+def test_scan_keeps_versions_with_substantially_different_durations(tmp_path):
+    music = tmp_path / "music"
+    short = make_audio(music / "a.m4a", seconds=2.0)
+    long = make_audio(music / "z.mp3", seconds=5.0)
+    tags = _tags("Same Song", artist="Same Artist", album="Same Album")
+    write_tags(short, tags)
+    write_tags(long, tags)
+    lib = Library(tmp_path / "library.db")
+
+    lib.scan([music])
+
     assert len(lib.tracks()) == 2
 
 
