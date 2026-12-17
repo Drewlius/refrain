@@ -148,6 +148,10 @@ def _load_reverb(status=None):
     if _reverb_tts is not None and _reverb_model_key == variant:
         return _reverb_tts
 
+    from .runtime import prepare_reverb
+
+    prepare_reverb(status=status)
+
     from reverb_tts import TTS
     from reverb_tts.tts import CODEC, CODEC_REVISION, REPOSITORY, REVISION
 

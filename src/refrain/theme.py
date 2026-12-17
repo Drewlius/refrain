@@ -96,9 +96,9 @@ QListWidget#albumGrid::item {{
 }}
 QListWidget#albumGrid::item:hover {{ background: {alt}; }}
 QListWidget#albumGrid::item:selected {{ background: {alt}; color: {accent}; }}
-QListWidget#artistList {{ background: {base}; border: 1px solid {border}; border-radius: 8px; }}
-QListWidget#artistList::item {{ padding: 10px; }}
-QListWidget#artistList::item:hover {{ background: {alt}; }}
+QListWidget#artistList, QListWidget#recentList {{ background: {base}; border: 1px solid {border}; border-radius: 8px; }}
+QListWidget#artistList::item, QListWidget#recentList::item {{ padding: 10px; }}
+QListWidget#artistList::item:hover, QListWidget#recentList::item:hover {{ background: {alt}; }}
 QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
 QLabel#sideSection {{ color: {subtext}; font-weight: 700; padding: 4px 6px; }}
 QListWidget#playlistsList {{ background: transparent; border: none; }}

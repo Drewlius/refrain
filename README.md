@@ -46,6 +46,8 @@ sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
 
 The installer creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
 
+For the single-file Linux x86_64 release, Piper voice installation, first-use Reverb setup, and MCP configuration, see [AppImage packaging](docs/appimage.md).
+
 To install the speech engine choose one of or both, I recommend `--with-reverb`:
 
 ```sh

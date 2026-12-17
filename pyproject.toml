@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "refrain"
-version = "0.1.0"
+version = "1.0.0"
 description = "Refrain — a modern local-first music library and player for Linux"
 readme = "README.md"
 requires-python = ">=3.11"

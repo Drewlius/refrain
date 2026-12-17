@@ -46,6 +46,9 @@ class Tags:
         year="",
         track="",
         duration=0.0,
+        bitrate=0,
+        sample_rate=0,
+        bits_per_sample=0,
     ):
         self.title = title
         self.artist = artist
@@ -55,6 +58,9 @@ class Tags:
         self.year = year
         self.track = track  # "3" or "3/12"
         self.duration = duration  # seconds, read-only (from the audio stream)
+        self.bitrate = bitrate  # bits per second, read-only
+        self.sample_rate = sample_rate  # samples per second, read-only
+        self.bits_per_sample = bits_per_sample  # read-only
 
     def editable(self):
         return {name: getattr(self, name) for name in self.EDITABLE_FIELDS}
@@ -77,6 +83,9 @@ def read_tags(path):
     tags = Tags()
     if audio.info is not None:
         tags.duration = float(getattr(audio.info, "length", 0.0) or 0.0)
+        tags.bitrate = int(getattr(audio.info, "bitrate", 0) or 0)
+        tags.sample_rate = int(getattr(audio.info, "sample_rate", 0) or 0)
+        tags.bits_per_sample = int(getattr(audio.info, "bits_per_sample", 0) or 0)
     if audio.tags is None:
         if not tags.title:
             tags.title = path.stem

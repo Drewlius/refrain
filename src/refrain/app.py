@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from . import APP_NAME
+from . import APP_NAME, __version__
 
 
 def _make_icon():
@@ -15,6 +15,26 @@ def _make_icon():
 
 
 def main():
+    if "--version" in sys.argv[1:]:
+        print(f"{APP_NAME} {__version__}")
+        return 0
+    if "--mcp" in sys.argv[1:]:
+        sys.argv.remove("--mcp")
+        from .mcp_server import main as mcp_main
+
+        return mcp_main()
+    if "--install-piper" in sys.argv[1:]:
+        arguments = [argument for argument in sys.argv[1:] if argument != "--install-piper"]
+        voice = arguments[0] if arguments else "en_US-ryan-high"
+        from piper_tts.download_voices import download_voice
+
+        from .tts import VOICES_DIR
+
+        VOICES_DIR.mkdir(parents=True, exist_ok=True)
+        download_voice(voice, VOICES_DIR)
+        print(f"Installed Piper voice {voice} in {VOICES_DIR}")
+        return 0
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     from PySide6.QtCore import QSettings

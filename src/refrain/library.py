@@ -138,6 +138,55 @@ def _is_image_file(path):
     ) or (len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP")
 
 
+_DUPLICATE_DURATION_TOLERANCE = 2.0
+
+
+def _audio_quality(candidate):
+    tags = candidate["tags"]
+    bitrate = tags.bitrate
+    if not bitrate and tags.duration:
+        bitrate = round(candidate["stat"].st_size * 8 / tags.duration)
+    return bitrate, tags.sample_rate, tags.bits_per_sample
+
+
+def _best_quality(candidates):
+    best = min(candidates, key=lambda candidate: candidate["order"])
+    for candidate in candidates:
+        if _audio_quality(candidate) > _audio_quality(best):
+            best = candidate
+    return best
+
+
+def _select_unique(candidates):
+    groups = {}
+    for candidate in candidates:
+        tags = candidate["tags"]
+        groups.setdefault((tags.title, tags.artist, tags.album), []).append(candidate)
+
+    selected = []
+    duplicates = 0
+    for group in groups.values():
+        matches = []
+        for candidate in sorted(group, key=lambda candidate: candidate["tags"].duration):
+            # Encoders and containers can report slightly different durations.
+            # Anchor to the shortest match so tolerance cannot chain across versions.
+            if (
+                matches
+                and candidate["tags"].duration - matches[0]["tags"].duration
+                > _DUPLICATE_DURATION_TOLERANCE
+            ):
+                selected.append(_best_quality(matches))
+                duplicates += len(matches) - 1
+                matches = []
+            matches.append(candidate)
+        if matches:
+            selected.append(_best_quality(matches))
+            duplicates += len(matches) - 1
+
+    selected.sort(key=lambda candidate: candidate["order"])
+    return selected, duplicates
+
+
 class Library:
     """Thread-safe wrapper around the SQLite database."""
 
@@ -195,9 +244,8 @@ class Library:
                 row["path"] for row in self._conn.execute("SELECT path FROM excluded_paths")
             }
         seen = set()
-        seen_metadata = set()
+        candidates = []
         skipped = 0
-        duplicates = 0
         if progress:
             progress(0, len(files), None)
         for index, path in enumerate(files):
@@ -212,11 +260,13 @@ class Library:
             except Exception:
                 skipped += 1
                 continue
-            metadata = (tags.title, tags.artist, tags.album, tags.duration)
-            if metadata in seen_metadata:
-                duplicates += 1
-                continue
-            seen_metadata.add(metadata)
+            candidates.append({"resolved": resolved, "tags": tags, "stat": stat, "order": index})
+
+        selected, duplicates = _select_unique(candidates)
+        for candidate in selected:
+            resolved = candidate["resolved"]
+            tags = candidate["tags"]
+            stat = candidate["stat"]
             seen.add(resolved)
             previous = known.get(resolved)
             if previous and previous[0] == stat.st_mtime and previous[1] == stat.st_size:

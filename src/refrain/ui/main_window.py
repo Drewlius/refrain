@@ -197,6 +197,8 @@ class MainWindow(QMainWindow):
         self.settings = app.settings
         self._queue = []
         self._current = None
+        self._playback_history = []
+        self._playback_future = []
         self._shuffle = False
         self._repeat = "None"  # None | All | One
         self._seeking = False
@@ -272,7 +274,12 @@ class MainWindow(QMainWindow):
         self._nav_buttons = {}
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
-        for key, label in [("tracks", "All Music"), ("albums", "Albums"), ("artists", "Artists")]:
+        for key, label in [
+            ("tracks", "All Music"),
+            ("albums", "Albums"),
+            ("artists", "Artists"),
+            ("recent", "Recent Plays"),
+        ]:
             button = QPushButton(label)
             button.setObjectName("navButton")
             button.setCheckable(True)
@@ -389,10 +396,16 @@ class MainWindow(QMainWindow):
         self.artists_list.setIconSize(QSize(40, 40))
         self.artists_list.itemActivated.connect(self._artist_activated)
 
+        self.recent_list = QListWidget()
+        self.recent_list.setObjectName("recentList")
+        self.recent_list.itemActivated.connect(self._recent_activated)
+        self._recent_tracks = []
+
         self.views = QStackedWidget()
         self.views.addWidget(self.table)
         self.views.addWidget(self.albums_grid)
         self.views.addWidget(self.artists_list)
+        self.views.addWidget(self.recent_list)
         content.addWidget(self.views, 1)
 
         content.addLayout(self._build_player_bar())
@@ -405,7 +418,7 @@ class MainWindow(QMainWindow):
         self._nav_buttons[key].setChecked(True)
         self._view_playlist = None
         self.playlists_list.clearSelection()
-        self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2}[key])
+        self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2, "recent": 3}[key])
         self.refresh_library()
 
     # ------------------------------------------------------------------ playlists
@@ -581,6 +594,35 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(f"{artist}    ({count} tracks)")
             item.setData(Qt.UserRole, artist)
             self.artists_list.addItem(item)
+
+    def _refresh_recent_plays(self):
+        self.recent_list.clear()
+        needle = self.search.text().strip().lower()
+        rows = self.library.recent_plays()
+        if needle:
+            rows = [
+                row
+                for row in rows
+                if needle
+                in f"{row['track'].title} {row['track'].artist} {row['track'].album} {row['track'].genre}".lower()
+            ]
+        self._recent_tracks = [row["track"] for row in rows]
+        for track in self._recent_tracks:
+            artist = track.artist or "Unknown Artist"
+            album = track.album or "Unknown Album"
+            item = QListWidgetItem(f"{track.title} · {artist} · {album}")
+            item.setData(Qt.UserRole, track)
+            item.setToolTip(track.path)
+            self.recent_list.addItem(item)
+        if not rows:
+            item = QListWidgetItem("No recent plays yet.")
+            item.setFlags(Qt.NoItemFlags)
+            self.recent_list.addItem(item)
+
+    def _recent_activated(self, item):
+        track = item.data(Qt.UserRole)
+        if track is not None:
+            self.play_track(track, queue=self._recent_tracks)
 
     def _album_activated(self, item):
         self._filter_to_tracks(item)
@@ -873,6 +915,8 @@ class MainWindow(QMainWindow):
             self._refresh_albums()
         elif self.views.currentIndex() == 2:
             self._refresh_artists()
+        elif self.views.currentIndex() == 3:
+            self._refresh_recent_plays()
 
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
@@ -912,11 +956,14 @@ class MainWindow(QMainWindow):
         if track:
             self.play_track(track, queue=self.model.tracks)
 
-    def play_track(self, track, queue=None):
+    def play_track(self, track, queue=None, record_history=True):
         if queue is not None:
             self._queue = list(queue)
         elif track not in self._queue:
             self._queue = self.model.tracks
+        if record_history and self._current is not None and self._current.path != track.path:
+            self._playback_history.append(self._current)
+            self._playback_future.clear()
         self._current = track
         self._record_play()
         self._play_started = (track, time.monotonic())
@@ -1399,6 +1446,11 @@ class MainWindow(QMainWindow):
             self.player.seek(0)
             self.player.pause(False)
             return
+        if self._playback_future:
+            track = self._playback_future.pop()
+            self._playback_history.append(self._current)
+            self.play_track(track, record_history=False)
+            return
         if self._shuffle:
             candidates = [t for t in self._queue if t.path != self._current.path]
             if candidates:
@@ -1416,15 +1468,11 @@ class MainWindow(QMainWindow):
             self.mpris.update_playback_status("Stopped")
 
     def previous_track(self):
-        if self._current is None:
+        if self._current is None or not self._playback_history:
             return
-        if self.player.position > 3.0:
-            self._seek_to(0)
-            return
-        index = self._queue_index()
-        if index is None or not self._queue:
-            return
-        self.play_track(self._queue[max(0, index - 1)])
+        track = self._playback_history.pop()
+        self._playback_future.append(self._current)
+        self.play_track(track, record_history=False)
 
     def _seek_released(self):
         self._seeking = False
