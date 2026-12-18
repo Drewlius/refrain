@@ -1,4 +1,5 @@
-[![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain)
+[![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/Drewlius/refrain/total)
+
 
 # <div align=center>Refrain</div>
 ![Refrain hero banner](data/refrain-hero.png)
