@@ -49,11 +49,9 @@ server = MCPServer(
 
 
 class PlaybackAction(StrEnum):
-    """Playback actions exposed to MCP clients.
-
-    These are not MPRIS method names. ``playback_control`` maps each action
-    to the MPRIS method that implements it.
-    """
+    """Playback actions exposed to MCP clients. These are not MPRIS method
+    names. ``playback_control`` maps each action to the MPRIS method that
+    implements it."""
 
     PLAY_OR_PAUSE = "play_or_pause"
     NEXT_TRACK = "next_track"
