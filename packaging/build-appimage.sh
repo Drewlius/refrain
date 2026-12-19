@@ -131,6 +131,8 @@ chmod +x "$APPDIR/AppRun"
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp data/refrain.desktop "$APPDIR/usr/share/applications/refrain.desktop"
+mkdir -p "$APPDIR/usr/share/metainfo"
+cp data/refrain.metainfo.xml "$APPDIR/usr/share/metainfo/io.github.drewlius.refrain.metainfo.xml"
 cp src/refrain/refrain.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/refrain.svg"
 ln -s usr/share/applications/refrain.desktop "$APPDIR/refrain.desktop"
 ln -s usr/share/icons/hicolor/scalable/apps/refrain.svg "$APPDIR/refrain.svg"
@@ -164,7 +166,9 @@ printf 'Creating %s\n' "$OUTPUT"
 if [ -f "$OUTPUT" ]; then
 	gio trash "$OUTPUT" 2>/dev/null || rm -f "$OUTPUT"
 fi
-ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUTPUT"
+ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run \
+	-u "gh-releases-zsync|Drewlius|refrain|latest|Refrain-*x86_64.AppImage.zsync" \
+	"$APPDIR" "$OUTPUT"
 chmod +x "$OUTPUT"
 (
 	cd "$ROOT/dist"
