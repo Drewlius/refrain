@@ -264,6 +264,18 @@ def app_status() -> str:
 
 
 @server.tool()
+def start_app() -> str:
+    """Start the Refrain GUI if it is not already running."""
+    status = json.loads(app_status())
+    if status.get("running"):
+        return json.dumps(
+            {"started": False, "running": True, "playback_status": status.get("playback_status")}
+        )
+    _launch_gui()
+    return json.dumps({"started": True, "running": False})
+
+
+@server.tool()
 def announce(text: str) -> str:
     """Speak a short one-off interruption immediately.
     The running app ducks the music and restores the previous volume."""

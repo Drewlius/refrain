@@ -276,6 +276,25 @@ def test_app_status_checks_mpris_and_control(monkeypatch):
     assert sent == [{"action": "ping"}]
 
 
+def test_start_app_launches_only_when_absent(monkeypatch):
+    launched = []
+    monkeypatch.setattr(mcp_server, "_launch_gui", lambda: launched.append(True))
+    monkeypatch.setattr(mcp_server, "app_status", lambda: json.dumps({"running": False}))
+    assert json.loads(mcp_server.start_app()) == {"started": True, "running": False}
+    assert launched == [True]
+
+    launched.clear()
+    monkeypatch.setattr(
+        mcp_server, "app_status", lambda: json.dumps({"running": True, "playback_status": "Paused"})
+    )
+    assert json.loads(mcp_server.start_app()) == {
+        "started": False,
+        "running": True,
+        "playback_status": "Paused",
+    }
+    assert launched == []
+
+
 def test_track_responses_include_play_counts(monkeypatch):
     track = SimpleNamespace(
         id=1,
