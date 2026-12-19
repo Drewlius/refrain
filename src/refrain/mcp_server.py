@@ -6,6 +6,7 @@ control socket. Playback control goes through MPRIS D-Bus, so the desktop app
 must be running for those tools.
 """
 
+import importlib.util
 import json
 import logging
 import os
@@ -30,7 +31,9 @@ server = MCPServer(
         "Start playlists with play_playlist or tracks with play_tracks. Use "
         "play_or_pause to toggle playback. For song introductions or track "
         "commentary, use queue_announcement before playback; it is non-blocking "
-        "and fires at track start. Use announce for an immediate interruption."
+        "and fires at track start. Use announce for an immediate interruption. "
+        "If announcements fail or sound wrong, call reverb_setup for the "
+        "Reverb-TTS configuration status and setup steps."
     ),
 )
 
@@ -266,6 +269,64 @@ def announce(text: str) -> str:
     if error:
         return json.dumps(error)
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
+
+
+@server.tool()
+def reverb_setup() -> str:
+    """Reverb-TTS setup status and step-by-step setup guidance.
+
+    Call this when announcements fail, use the wrong voice, or Reverb has
+    never been configured. It changes nothing; it reports what is missing
+    and the exact steps to finish setup."""
+    from .runtime import RUNTIME_DIR
+    from .tts import engine_choice, reverb_config
+
+    config = reverb_config()
+    reference_set = bool(config["reference"])
+    transcript_set = bool(config["transcript"].strip())
+    configured = reference_set and transcript_set
+    runtime_installed = (
+        importlib.util.find_spec("reverb_tts") is not None or (RUNTIME_DIR / ".complete").is_file()
+    )
+    steps = []
+    if not configured:
+        steps.append(
+            "Open Refrain Settings, then DJ Voice, and set Engine to Reverb-TTS voice clone."
+        )
+        steps.append(
+            "Choose a Reference clip: 3 to 10 seconds of only the target "
+            "voice speaking, with no music or other speakers."
+        )
+        steps.append(
+            "Fill in the Transcript with the exact words spoken in that "
+            "clip, word for word. Extra or missing words garble the "
+            "cloned voice."
+        )
+        steps.append("Save the settings.")
+    if not runtime_installed:
+        steps.append(
+            "The first announcement downloads the Reverb runtime (several "
+            "GB) and the model weights. Keep Refrain open on a good "
+            "connection and expect it to take a while. It happens once."
+        )
+    steps.append(
+        "Then call announce with a short test sentence. An explicitly "
+        "selected Reverb engine reports its real error and never silently "
+        "falls back to another voice, so pass any error back to the user "
+        "word for word."
+    )
+    return json.dumps(
+        {
+            "engine": engine_choice(),
+            "configured": configured,
+            "reference_set": reference_set,
+            "transcript_set": transcript_set,
+            "variant": config["variant"],
+            "runtime_installed": runtime_installed,
+            "ready_to_test": configured,
+            "steps": steps,
+        }
+    )
 
 
 @server.tool()

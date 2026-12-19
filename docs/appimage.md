@@ -82,3 +82,13 @@ Use the AppImage with `--mcp` as the local MCP command:
 ```
 
 The player must already be running for playback-control tools. Library and playlist tools use the same database and settings as the source installation.
+
+## Verify Reverb on a clean machine
+
+The AppImage hub test only proves the app starts; it cannot test Reverb (no network, no GPU, short time limit). To prove Reverb-TTS works from the shipped AppImage on a clean machine, run:
+
+```sh
+python3 packaging/verify-reverb.py Refrain-1.1.0-x86_64.AppImage
+```
+
+The script starts the AppImage as an MCP server with an isolated home, generates a reference clip with espeak-ng, and calls `announce`. It passes only if the Reverb engine (not a fallback) synthesises speech at full level. The first run downloads the Reverb runtime and model weights, so it needs network access and takes a while. The manual **Reverb smoke test** workflow runs the same check against a published release.

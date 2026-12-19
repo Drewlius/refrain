@@ -129,6 +129,37 @@ def test_mcp_startup_launches_gui_only_when_app_is_absent(monkeypatch):
     assert launched == []
 
 
+def test_reverb_setup_reports_missing_configuration(monkeypatch):
+    from refrain import tts
+
+    monkeypatch.setattr(tts, "engine_choice", lambda: "auto")
+    monkeypatch.setattr(
+        tts,
+        "reverb_config",
+        lambda: {"reference": "", "transcript": "", "language": "en", "variant": "int8"},
+    )
+    result = json.loads(mcp_server.reverb_setup())
+    assert result["configured"] is False
+    assert result["reference_set"] is False
+    assert result["ready_to_test"] is False
+    assert any("Transcript" in step for step in result["steps"])
+
+    monkeypatch.setattr(
+        tts,
+        "reverb_config",
+        lambda: {
+            "reference": "/tmp/ref.wav",
+            "transcript": "Exact words.",
+            "language": "en",
+            "variant": "fp32",
+        },
+    )
+    result = json.loads(mcp_server.reverb_setup())
+    assert result["configured"] is True
+    assert result["ready_to_test"] is True
+    assert result["variant"] == "fp32"
+
+
 def test_blocking_wait_tool_is_not_exposed():
     assert not hasattr(mcp_server, "wait_for_track_end")
 

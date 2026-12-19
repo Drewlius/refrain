@@ -1,0 +1,41 @@
+name: Reverb smoke test
+
+# Manual only: this downloads the Reverb runtime and model weights (several
+# GB) and synthesises speech on a CPU runner, which takes far too long for
+# every push. Run it after publishing a release to prove Reverb-TTS works
+# from the shipped AppImage on a clean machine.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag containing the AppImage to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  reverb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+
+      - name: Download the published AppImage and verify Reverb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends espeak-ng
+          gh release download "${{ inputs.release_tag }}" \
+            --pattern 'Refrain-*-x86_64.AppImage' --dir .
+          appimage=$(find . -maxdepth 1 -name 'Refrain-*-x86_64.AppImage' -print -quit)
+          chmod +x "$appimage"
+          python3 packaging/verify-reverb.py "$appimage"
