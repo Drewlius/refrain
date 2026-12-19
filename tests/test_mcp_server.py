@@ -170,7 +170,7 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["reference_set"] is False
     assert result["quality_configured"] is False
     assert result["ready_to_test"] is False
-    assert any("Transcript" in step for step in result["steps"])
+    assert any("transcript" in step for step in result["steps"])
     assert any("starting quality" in step for step in result["steps"])
 
     monkeypatch.setattr(

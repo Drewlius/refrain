@@ -27,22 +27,21 @@ log = logging.getLogger(__name__)
 server = MCPServer(
     name="refrain",
     instructions=(
-        "Control the Refrain music player. Search the local library, create and "
-        "edit playlists (the app picks up changes automatically), and control "
-        "playback of the running app. Use app_status to check app readiness. "
-        "Start playlists with play_playlist or tracks with play_tracks. Use "
-        "play_or_pause to toggle playback. For song introductions or track "
-        "commentary, use queue_announcement before playback; it is non-blocking "
-        "and fires at track start. Use announce for an immediate interruption. "
-        "If an announcement tool returns an error or the user reports a "
-        "problem with an announcement, call reverb_setup for the Reverb-TTS "
-        "configuration status and setup steps. You cannot hear the audio. "
-        "The cloned voice the user selected in Reverb is by far the best "
-        "experience and the highest recommended option. If the user gives "
-        "you a reference clip and its exact transcript, save them with "
-        "reverb_configure. If reverb_setup says no model quality has been "
-        "saved, save its recommended_quality as the starting quality. If "
-        "the user has already saved a quality, do not change it."
+        "Control the Refrain music player. "
+        "Search the library. Make and edit playlists. Control playback. "
+        "Use app_status to check that the app is ready. "
+        "Use play_playlist to start a playlist. "
+        "Use play_tracks to start tracks. "
+        "Use playback_control to pause, resume, skip, or stop playback. "
+        "Use queue_announcement to speak at the start of a track. It returns right away. "
+        "Use announce to speak right away. "
+        "You cannot hear audio. Do not guess how an announcement sounded. "
+        "If an announcement tool returns an error, tell the user the exact error. "
+        "If the user says an announcement is wrong, call reverb_setup. "
+        "The voice the user chose for Reverb is the best option. Do not replace it. "
+        "If the user gives you a reference clip and its exact transcript, save both with reverb_configure. "
+        "If no model quality is saved, save the recommended_quality from reverb_setup as the starting quality. "
+        "If the user already saved a model quality, do not change it."
     ),
 )
 
@@ -163,11 +162,10 @@ def _control_result(command, result):
 
 
 def _notify_playlists_changed():
-    """Refresh the running app after a database playlist change.
+    """Tell the running app that playlists changed.
 
-    Playlist tools must still succeed when the GUI is closed, so a missing
-    control socket is expected and ignored. Other notification failures are
-    worth logging.
+    Playlist tools still work when the app is closed. In that case there
+    is no socket and nothing to tell. Log any other failure.
     """
     try:
         send_command({"action": "refresh_playlists"})
@@ -240,8 +238,7 @@ def delete_playlist(playlist_id: int) -> str:
 
 @server.tool()
 def top_tracks(limit: int = 25) -> str:
-    """Most-played tracks with play counts and last-played timestamps.
-    Great for building playlists around the user's proven favorites."""
+    """List the tracks the user plays most, with play counts and last played times."""
     rows = _lib().top_tracks(limit)
     return json.dumps(
         [
@@ -257,7 +254,7 @@ def top_tracks(limit: int = 25) -> str:
 
 @server.tool()
 def play_history(limit: int = 50) -> str:
-    """Most recent qualified listens (half the track or 4 minutes), newest first."""
+    """List recent listens, newest first. A listen counts after half the track or 4 minutes."""
     rows = _lib().recent_plays(limit)
     tracks = _track_dicts(row["track"] for row in rows)
     return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
@@ -268,11 +265,7 @@ def play_history(limit: int = 50) -> str:
 
 @server.tool()
 def playback_control(action: PlaybackAction) -> str:
-    """Control playback with a PlaybackAction.
-
-    MCP clients send one of the PlaybackAction values. Each action maps to
-    a differently named method on the MPRIS player interface.
-    """
+    """Control playback. Pass one PlaybackAction value."""
     try:
         _mpris_call(_MPRIS_METHOD_BY_ACTION[action])
     except Exception as exc:
@@ -296,8 +289,7 @@ def app_status() -> str:
 
 @server.tool()
 def announce(text: str) -> str:
-    """Speak a short one-off interruption immediately.
-    The running app ducks the music and restores the previous volume."""
+    """Speak the text now. Refrain lowers the music, plays the speech, then restores the music volume."""
     from .tts_worker import isolated_announcement
 
     try:
@@ -313,11 +305,10 @@ def announce(text: str) -> str:
 
 @server.tool()
 def reverb_setup() -> str:
-    """Reverb-TTS setup status and step-by-step setup guidance.
+    """Report the Reverb setup state and the next steps.
 
-    Call this when an announcement tool returns an error, the user reports
-    an announcement problem, or Reverb has never been configured. It changes
-    nothing; it reports what is missing and the exact steps to finish setup."""
+    Call this after an announcement error, after the user reports a
+    problem, or before Reverb is set up. This tool does not change settings."""
     from .runtime import RUNTIME_DIR
     from .tts import engine_choice, reverb_config, reverb_quality_configured
 
@@ -332,54 +323,50 @@ def reverb_setup() -> str:
     steps = []
     if not reference_set:
         steps.append(
-            "User step, you cannot do this part: ask the user to pick a "
-            "Reference clip, 3 to 10 seconds of only the target voice "
-            "speaking, with no music or other speakers, in Settings under "
-            "DJ Voice. Choosing the voice is theirs. If they instead give "
-            "you the clip path and the exact words spoken in it, save "
-            "both yourself with reverb_configure."
+            "Ask the user to choose a reference clip. "
+            "The clip must be 3 to 10 seconds long. "
+            "It must contain only the target voice. "
+            "It must not contain music or other speakers. "
+            "The user chooses the voice. "
+            "If the user gives you the clip path and its exact transcript, save both with reverb_configure."
         )
     if not transcript_set:
         steps.append(
-            "The Transcript must be the exact words spoken in that clip, "
-            "word for word. Extra or missing words garble the cloned voice."
+            "The transcript must match the clip word for word. "
+            "If it does not match, the cloned voice will sound wrong."
         )
     if engine_choice() not in ("auto", "reverb"):
-        steps.append(
-            "Set Engine to Reverb-TTS voice clone with reverb_configure. "
-            "Do not tell the user to click through Settings for anything a tool can save."
-        )
+        steps.append("Save the engine as reverb with reverb_configure.")
     if not runtime_installed:
         steps.append(
-            "The first announcement downloads the Reverb runtime (several "
-            "GB) and the model weights by itself. Tell the user not to "
-            "close Refrain until that finishes, or the download stops."
+            "The first announcement downloads the Reverb runtime and model. "
+            "This is several GB. "
+            "Ask the user to keep Refrain open until the download finishes. "
+            "Closing Refrain stops the download."
         )
     system = system_report()
     if not quality_configured:
         steps.append(
-            "No model quality has been saved. Save the system report's "
-            f"recommended_quality ({system['recommended_quality']}) with "
-            "reverb_configure as the starting quality."
+            "No model quality is saved. "
+            f"Save recommended_quality ({system['recommended_quality']}) with reverb_configure. "
+            "Use it as the starting quality."
         )
     if not system["gpu"]:
         steps.append(
-            "No GPU was detected. Reverb still runs, on the CPU, "
-            "which works but is slow, so expect announcements to take a "
-            "while to generate. Keep the user's cloned voice and chosen "
-            "quality: that is by far the best experience."
+            "No GPU was found. Reverb will use the CPU. "
+            "It will work, but speech will take longer to make. "
+            "Do not change the user's voice or saved quality."
         )
     if system["disk_free_gb"] < 15:
         steps.append(
-            f"Only {system['disk_free_gb']} GB of disk space is free. The "
-            "Reverb runtime and model need several GB; free up space "
-            "before the first announcement or the download will fail."
+            f"Only {system['disk_free_gb']} GB of disk space is free. "
+            "The Reverb runtime and model need several GB. "
+            "Tell the user to free disk space before the first announcement."
         )
     steps.append(
-        "Then call announce with a short test sentence. An explicitly "
-        "selected Reverb engine reports its real error and never silently "
-        "falls back to another voice, so pass any error back to the user "
-        "word for word."
+        "Call announce with a short test sentence. "
+        "If it returns an error, tell the user the exact error. "
+        "Do not switch to another engine."
     )
     return json.dumps(
         {
@@ -404,14 +391,14 @@ def reverb_configure(
     reference: str | None = None,
     transcript: str | None = None,
 ) -> str:
-    """Save DJ voice settings: Reverb quality, engine, reference, transcript.
+    """Save DJ voice settings.
 
-    Give only the values to change. Saving a setup the user asked for,
-    including a reference clip path and its exact transcript, is a normal
-    configuration path. You may save a starting quality when reverb_setup
-    says none has been saved. Do not override a quality the user has
-    already saved. Quality is int4, int8, fp16, or fp32. Changes apply
-    from the next announcement."""
+    Give only the values to change.
+    Use this to save what the user gave you or asked you to change.
+    Use this to save the starting quality when reverb_setup says no quality is saved.
+    Do not change a quality the user already saved.
+    Quality must be int4, int8, fp16, or fp32.
+    Changes apply to the next announcement."""
     from .tts import set_reverb_settings
 
     try:
@@ -425,9 +412,10 @@ def reverb_configure(
 
 @server.tool()
 def queue_announcement(text: str, track_id: int) -> str:
-    """Queue song introductions or track commentary without blocking.
-    Queue before playback; Refrain speaks at that track's next start. Each
-    announcement plays once. Use clear_announcements to cancel."""
+    """Queue an announcement for the start of a track.
+
+    Call this before the track starts. It returns right away.
+    The announcement plays once. Use clear_announcements to cancel it."""
     if not text.strip():
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
@@ -440,8 +428,8 @@ def queue_announcement(text: str, track_id: int) -> str:
 
 @server.tool()
 def clear_announcements(track_id: int | None = None) -> str:
-    """Clear waiting announcements for one track, or all tracks when omitted.
-    Does not interrupt an announcement already playing."""
+    """Cancel waiting announcements. Give a track ID to cancel only that track.
+    This does not stop an announcement that is already playing."""
     return _control_result(
         {"action": "clear_announcements", "track_id": track_id},
         {"cleared": track_id if track_id is not None else "all"},
@@ -450,8 +438,7 @@ def clear_announcements(track_id: int | None = None) -> str:
 
 @server.tool()
 def playback_status() -> str:
-    """Current track, playback state, position and remaining seconds.
-    Not needed for queued announcement timing."""
+    """Return the current track, playback state, position, and time left."""
     try:
         metadata = _mpris_get("Metadata")
         position = _mpris_get("Position") / 1_000_000
@@ -488,8 +475,7 @@ def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
 
 @server.tool()
 def play_tracks(track_ids: list[int]) -> str:
-    """Play an arbitrary ordered list of track IDs as the queue, without
-    needing to create a playlist first."""
+    """Play these tracks in order. This replaces the current queue."""
     return _control_result(
         {"action": "play_tracks", "track_ids": track_ids},
         {"queued": len(track_ids)},
@@ -497,11 +483,11 @@ def play_tracks(track_ids: list[int]) -> str:
 
 
 def _ensure_app_running():
-    """Launch the Refrain GUI if an agent starts this server without it.
+    """Start the Refrain GUI if it is not running.
 
-    A client may pool several of these servers at once, so the launch is
-    serialised with a file lock and the launcher waits for the GUI to own
-    its bus name before the others re-check and stand down.
+    A client may start several MCP servers at once. A file lock lets only
+    the first server start the GUI. It waits until the GUI answers on
+    D-Bus. The other servers then see that the GUI is running.
     """
     import fcntl
     import time
@@ -529,11 +515,9 @@ def _ensure_app_running():
 
 def _launch_gui():
     try:
-        # APPIMAGE is not registered by the system when a file is
-        # downloaded. The AppImage runtime sets it in the environment of
-        # every process it launches, so it is present here because this
-        # MCP server itself was started as "<file>.AppImage --mcp" using
-        # the absolute path from the client's MCP configuration.
+        # The AppImage runtime sets APPIMAGE for every process it starts.
+        # This server was started as "<file>.AppImage --mcp", so APPIMAGE
+        # holds the path to that file. Downloading the file does not set it.
         appimage = os.environ.get("APPIMAGE")
         if appimage:
             command = [appimage]
