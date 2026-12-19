@@ -1,14 +1,5 @@
 name: Reverb smoke test
 
-# Manual only: this downloads the Reverb runtime and model weights (several
-# GB) and synthesises speech on a CPU runner, which takes far too long for
-# every push. Run it after publishing a release to prove Reverb-TTS works
-# from the shipped AppImage on a clean machine.
-#
-# The check runs inside a minimal ubuntu:22.04 container, not on the
-# runner image, so missing system dependencies cannot be masked by the
-# libraries GitHub preinstalls.
-
 on:
   workflow_dispatch:
     inputs:
