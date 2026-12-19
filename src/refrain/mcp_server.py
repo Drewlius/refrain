@@ -32,8 +32,8 @@ server = MCPServer(
         "Use app_status to check that the app is ready. "
         "Use play_playlist to start a playlist. "
         "Use play_tracks to start tracks. "
-        "Use playback_control to pause, resume, skip, or stop playback. "
-        "Use queue_announcement before a track starts. The call returns at once. Refrain speaks when the track starts. "
+        "Use playback_control to pause, resume, move to the next or previous track, or stop playback. "
+        "Use queue_announcement to add an introduction for a track. Call it before starting playback. The call returns after the announcement is queued. "
         "Use announce to speak now. "
         "You cannot hear audio. Do not guess how an announcement sounded. "
         "If an announcement tool returns an error, tell the user the exact error. "
@@ -180,8 +180,9 @@ def _notify_playlists_changed():
 
 @server.tool()
 def search_tracks(query: str = "", limit: int = 50) -> str:
-    """Search tracks by title, artist, album or genre. Empty query lists all.
-    Returns JSON with track IDs for use with the playlist tools."""
+    """Search tracks by title, artist, album, or genre.
+    An empty query returns tracks up to the limit.
+    The result includes track IDs for the playlist tools."""
     tracks = _lib().tracks(query)[: max(1, min(limit, 500))]
     return json.dumps(_track_dicts(tracks))
 
@@ -197,8 +198,9 @@ def list_playlists() -> str:
 
 @server.tool()
 def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
-    """Create a playlist, optionally adding tracks by ID (see search_tracks).
-    The running Refrain app refreshes immediately."""
+    """Create a playlist. You may also give track IDs to add to it.
+    Use search_tracks to find track IDs.
+    If the app is running, its playlist view updates right away."""
     playlist_id = _lib().create_playlist(name)
     if track_ids:
         _lib().add_to_playlist(playlist_id, track_ids)
@@ -254,7 +256,8 @@ def top_tracks(limit: int = 25) -> str:
 
 @server.tool()
 def play_history(limit: int = 50) -> str:
-    """List recent listens, newest first. A listen counts after half the track or 4 minutes."""
+    """List recent listens, newest first.
+    A listen counts after half the track or 4 minutes, whichever comes first."""
     rows = _lib().recent_plays(limit)
     tracks = _track_dicts(row["track"] for row in rows)
     return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
@@ -275,7 +278,7 @@ def playback_control(action: PlaybackAction) -> str:
 
 @server.tool()
 def app_status() -> str:
-    """Check whether Refrain is running and ready for control commands."""
+    """Check whether Refrain is running and can accept control commands."""
     try:
         status = _mpris_get("PlaybackStatus")
     except Exception as exc:
@@ -336,7 +339,7 @@ def reverb_setup() -> str:
             "If it does not match, the cloned voice will sound wrong."
         )
     if engine_choice() not in ("auto", "reverb"):
-        steps.append("Save the engine as reverb with reverb_configure.")
+        steps.append("Save the engine value as `reverb` with reverb_configure.")
     if not runtime_installed:
         steps.append(
             "The first announcement downloads the Reverb runtime and model. "
@@ -412,10 +415,11 @@ def reverb_configure(
 
 @server.tool()
 def queue_announcement(text: str, track_id: int) -> str:
-    """Queue an announcement for the start of a track.
+    """Queue an introduction for a track.
 
-    Call this before the track starts. It returns right away.
-    The announcement plays once. Use clear_announcements to cancel it."""
+    Call this before the track plays. The call returns after the
+    announcement is queued. Each announcement plays once.
+    Use clear_announcements to cancel it."""
     if not text.strip():
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
@@ -461,7 +465,7 @@ def playback_status() -> str:
 
 @server.tool()
 def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
-    """Start playing a playlist in the running app, replacing the queue."""
+    """Start a playlist. This replaces the current queue."""
     error = _control({"action": "play_playlist", "playlist_id": playlist_id})
     if error:
         return json.dumps(error)
