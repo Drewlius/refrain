@@ -2,7 +2,7 @@
 
 
 # <div align=center>Refrain</div>
-![Refrain hero banner](data/refrain-hero151.png)
+![Refrain hero banner](data/refrain-hero151.webp)
 A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local DJ. The DJ Text-To-Speech engine runs on your machine.
 
 ---
