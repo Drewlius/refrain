@@ -82,6 +82,21 @@ opencode mcp add refrain -- /absolute/path/to/refrain/.venv/bin/refrain-mcp
 
 You can also merge this into `opencode.jsonc`:
 
+- for app image
+
+```jsonc
+"refrain": {
+  "type": "local",
+  "codemode": true,
+  "pool": true,
+  "command": [
+    "/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"
+  ]
+}
+```
+
+- for source build
+
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
