@@ -1468,7 +1468,12 @@ class MainWindow(QMainWindow):
             self.mpris.update_playback_status("Stopped")
 
     def previous_track(self):
-        if self._current is None or not self._playback_history:
+        if self._current is None:
+            return
+        if self.player.position > 3:
+            self._seek_to(0)
+            return
+        if not self._playback_history:
             return
         track = self._playback_history.pop()
         self._playback_future.append(self._current)
