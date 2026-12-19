@@ -182,11 +182,11 @@ def test_reverb_setup_recommends_int4_without_gpu(monkeypatch):
             "vram_gb": 0.0,
             "ram_gb": 8.0,
             "disk_free_gb": 100.0,
-            "recommended_variant": "int4",
+            "recommended_quality": "int4",
         },
     )
     result = json.loads(mcp_server.reverb_setup())
-    assert result["system"]["recommended_variant"] == "int4"
+    assert result["system"]["recommended_quality"] == "int4"
     assert any("CPU" in step for step in result["steps"])
 
 

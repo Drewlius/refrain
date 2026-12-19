@@ -318,7 +318,7 @@ def _system_report():
         "vram_gb": vram_gb,
         "ram_gb": ram_gb,
         "disk_free_gb": disk_free_gb,
-        "recommended_variant": recommended,
+        "recommended_quality": recommended,
     }
 
 
@@ -363,17 +363,19 @@ def reverb_setup() -> str:
     system = _system_report()
     if not system["gpu"]:
         steps.append(
-            "No NVIDIA GPU was detected. Reverb will run on the CPU, which "
-            "works but is slow. Use the int4 model quality in Settings for "
-            "the least slow result, and expect announcements to take a "
-            "while to generate."
+            "No NVIDIA GPU was detected. Reverb still runs, on the CPU, "
+            "which works but is slow. The int4 Model quality in Settings "
+            "is the same Reverb model at lower precision and is the "
+            "least slow on CPU. Piper and espeak are not substitutes; "
+            "do not switch engines to work around this."
         )
     elif config["variant"] in ("fp32", "fp16") and system["vram_gb"] < 12:
         steps.append(
             f"This GPU has {system['vram_gb']} GB of VRAM, which is tight "
-            f"for the {config['variant']} model quality. If announcements "
+            f"for the {config['variant']} Model quality. If announcements "
             "run out of GPU memory, switch Model quality to "
-            f"{system['recommended_variant']} in Settings."
+            f"{system['recommended_quality']} in Settings. That is the "
+            "same Reverb model at lower precision, not a different engine."
         )
     if system["disk_free_gb"] < 15:
         steps.append(
