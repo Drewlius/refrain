@@ -170,6 +170,10 @@ ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run \
 	-u "gh-releases-zsync|Drewlius|refrain|latest|Refrain-*x86_64.AppImage.zsync" \
 	"$APPDIR" "$OUTPUT"
 chmod +x "$OUTPUT"
+# appimagetool writes the .zsync next to its working directory, not the output
+if [ -f "$ROOT/$(basename "$OUTPUT").zsync" ]; then
+	mv "$ROOT/$(basename "$OUTPUT").zsync" "$OUTPUT.zsync"
+fi
 (
 	cd "$ROOT/dist"
 	sha256sum "$(basename "$OUTPUT")" >"$(basename "$OUTPUT").sha256"

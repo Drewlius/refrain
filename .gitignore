@@ -7,4 +7,5 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+*.zsync
 Transatlantic Radio Broadcast.m4a
