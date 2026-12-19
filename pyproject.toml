@@ -32,6 +32,7 @@ reverb = [
 dev = [
   "pytest>=8.0",
   "ruff>=0.5.0",
+  "PyGObject-stubs>=2.0",
 ]
 
 [project.scripts]
