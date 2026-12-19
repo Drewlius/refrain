@@ -91,4 +91,4 @@ The AppImage hub test only proves the app starts; it cannot test Reverb (no netw
 python3 packaging/verify-reverb.py Refrain-1.1.0-x86_64.AppImage
 ```
 
-The script starts the AppImage as an MCP server with an isolated home, generates a reference clip with espeak-ng, and calls `announce`. It passes only if the Reverb engine (not a fallback) synthesises speech at full level. The first run downloads the Reverb runtime and model weights, so it needs network access and takes a while. The manual **Reverb smoke test** workflow runs the same check against a published release.
+The script starts the AppImage as an MCP server with an isolated home, generates a reference clip with espeak-ng, and calls `announce`. It passes only if the Reverb engine (not a fallback) synthesises speech at full level. The first run downloads the Reverb runtime and model weights, so it needs network access and takes a while. The manual **Reverb smoke test** workflow runs the same check against a published release, inside a minimal `ubuntu:22.04` container so system dependencies a fresh install would not have cannot be masked by the runner image.

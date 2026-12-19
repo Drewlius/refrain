@@ -4,6 +4,10 @@ name: Reverb smoke test
 # GB) and synthesises speech on a CPU runner, which takes far too long for
 # every push. Run it after publishing a release to prove Reverb-TTS works
 # from the shipped AppImage on a clean machine.
+#
+# The check runs inside a minimal ubuntu:22.04 container, not on the
+# runner image, so missing system dependencies cannot be masked by the
+# libraries GitHub preinstalls.
 
 on:
   workflow_dispatch:
@@ -28,14 +32,22 @@ jobs:
           git clone --depth 1 --branch "$GITHUB_REF_NAME" \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
 
-      - name: Download the published AppImage and verify Reverb
+      - name: Download the published AppImage
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends espeak-ng
           gh release download "${{ inputs.release_tag }}" \
             --pattern 'Refrain-*-x86_64.AppImage' --dir .
-          appimage=$(find . -maxdepth 1 -name 'Refrain-*-x86_64.AppImage' -print -quit)
-          chmod +x "$appimage"
-          python3 packaging/verify-reverb.py "$appimage"
+
+      - name: Verify Reverb inside a minimal Ubuntu 22.04 container
+        run: |
+          appimage=$(find "$PWD" -maxdepth 1 -name 'Refrain-*-x86_64.AppImage' -print -quit)
+          docker run --rm \
+            -v "$PWD:/work" \
+            -w /work \
+            ubuntu:22.04 bash -euxo pipefail -c '
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates espeak-ng python3
+              python3 packaging/verify-reverb.py "$0"
+            ' "/work/$(basename "$appimage")"

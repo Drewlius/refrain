@@ -183,6 +183,7 @@ def main():
     env.setdefault("XDG_DATA_HOME", str(data_home))
     env.setdefault("XDG_CACHE_HOME", str(cache_home))
     env.setdefault("XDG_RUNTIME_DIR", str(runtime_dir))
+    env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")
     env["QT_QPA_PLATFORM"] = "offscreen"
     config_home = Path(env["XDG_CONFIG_HOME"])
 
