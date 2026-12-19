@@ -69,6 +69,23 @@ def test_short_play_not_scrobbled():
     assert types == ["playing_now"]
 
 
+def test_playing_now_failure_is_not_user_visible_but_scrobble_failure_is():
+    messages = []
+    s = Scrobbler(token="t", enabled=True, on_status=messages.append)
+
+    def fail(listen_type, payload):
+        raise RuntimeError("ListenBrainz HTTP 500")
+
+    s._submit = fail
+    s.track_started(_track())
+    s._queue.join()
+    assert messages == []
+    s._current = (s._current[0], s._current[1], time.monotonic() - 150)
+    s.track_stopped()
+    s._queue.join()
+    assert messages and messages[0].startswith("Scrobble failed")
+
+
 def test_disabled_or_tokenless_is_noop():
     for s in (_scrobbler(token=""), _scrobbler(enabled=False)):
         s.track_started(_track())

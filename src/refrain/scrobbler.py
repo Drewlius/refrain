@@ -11,6 +11,7 @@ import logging
 import queue
 import threading
 import time
+import urllib.error
 import urllib.request
 
 log = logging.getLogger(__name__)
@@ -112,7 +113,10 @@ class Scrobbler:
                     self._status(f"Scrobbled: {payload['track_metadata']['track_name']}")
             except Exception as exc:
                 log.warning("ListenBrainz submit failed: %s", exc)
-                self._status(f"Scrobble failed: {exc}")
+                # A failed "playing_now" is cosmetic; only tell the user when
+                # an actual scrobble (a "single" listen) could not be sent.
+                if listen_type == "single":
+                    self._status(f"Scrobble failed: {exc}")
             finally:
                 self._queue.task_done()
 
@@ -126,8 +130,14 @@ class Scrobbler:
                 "Content-Type": "application/json",
             },
         )
-        with urllib.request.urlopen(request, timeout=10):
-            pass
+        try:
+            # ListenBrainz can take well over 10 seconds to answer; this runs
+            # on the worker thread, so a generous timeout costs nothing.
+            with urllib.request.urlopen(request, timeout=30):
+                pass
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace").strip()
+            raise RuntimeError(f"ListenBrainz HTTP {exc.code}: {detail or exc.reason}") from exc
 
     def close(self):
         self.track_stopped()
