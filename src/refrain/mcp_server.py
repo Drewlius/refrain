@@ -157,6 +157,14 @@ def _control(command):
     return None
 
 
+def _control_result(command, result):
+    """Return a control command's error JSON, or the given success JSON."""
+    error = _control(command)
+    if error:
+        return json.dumps(error)
+    return json.dumps(result)
+
+
 def _notify_playlists_changed():
     """Refresh the running app after a database playlist change.
 
@@ -300,10 +308,10 @@ def announce(text: str) -> str:
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 
-    error = _control({"action": "play_announcement", "wav": wav, "duration": duration})
-    if error:
-        return json.dumps(error)
-    return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
+    return _control_result(
+        {"action": "play_announcement", "wav": wav, "duration": duration},
+        {"announced": text, "engine": engine, "duration_s": duration},
+    )
 
 
 @server.tool()
@@ -434,20 +442,20 @@ def queue_announcement(text: str, track_id: int) -> str:
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
         return json.dumps({"error": f"Unknown track ID: {track_id}"})
-    error = _control({"action": "queue_announcement", "text": text, "track_id": track_id})
-    if error:
-        return json.dumps(error)
-    return json.dumps({"queued_for_track": track_id, "text": text, "one_shot": True})
+    return _control_result(
+        {"action": "queue_announcement", "text": text, "track_id": track_id},
+        {"queued_for_track": track_id, "text": text, "one_shot": True},
+    )
 
 
 @server.tool()
 def clear_announcements(track_id: int | None = None) -> str:
     """Clear waiting announcements for one track, or all tracks when omitted.
     Does not interrupt an announcement already playing."""
-    error = _control({"action": "clear_announcements", "track_id": track_id})
-    if error:
-        return json.dumps(error)
-    return json.dumps({"cleared": track_id if track_id is not None else "all"})
+    return _control_result(
+        {"action": "clear_announcements", "track_id": track_id},
+        {"cleared": track_id if track_id is not None else "all"},
+    )
 
 
 @server.tool()
@@ -492,10 +500,10 @@ def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
 def play_tracks(track_ids: list[int]) -> str:
     """Play an arbitrary ordered list of track IDs as the queue, without
     needing to create a playlist first."""
-    error = _control({"action": "play_tracks", "track_ids": track_ids})
-    if error:
-        return json.dumps(error)
-    return json.dumps({"queued": len(track_ids)})
+    return _control_result(
+        {"action": "play_tracks", "track_ids": track_ids},
+        {"queued": len(track_ids)},
+    )
 
 
 def _ensure_app_running():
