@@ -367,8 +367,9 @@ def reverb_setup() -> str:
     if not runtime_installed:
         steps.append(
             "The first announcement downloads the Reverb runtime (several "
-            "GB) and the model weights by itself. The app needs to stay "
-            "open on a good connection while that happens. It happens once."
+            "GB) and the model weights by itself. Tell the user not to "
+            "close Refrain until that finishes, or the download stops. "
+            "It happens once."
         )
     system = _system_report()
     if not system["gpu"]:
