@@ -2,8 +2,8 @@
 
 Run with ``refrain-mcp`` (stdio transport). Library and playlist operations
 share Refrain's SQLite database and notify the running app through its local
-control socket. Playback control goes through MPRIS D-Bus, so the desktop app
-must be running for those tools.
+control socket. Playback control goes through MPRIS D-Bus. Starting the
+server launches the desktop app if it is not already running.
 """
 
 import importlib.util
@@ -32,13 +32,16 @@ server = MCPServer(
         "play_or_pause to toggle playback. For song introductions or track "
         "commentary, use queue_announcement before playback; it is non-blocking "
         "and fires at track start. Use announce for an immediate interruption. "
-        "If announcements fail or sound wrong, call reverb_setup for the "
-        "Reverb-TTS configuration status and setup steps. The cloned voice "
-        "the user selected in Reverb is by far the best experience and "
-        "the highest recommended option: keep their engine and model "
-        "quality as they chose them, and treat reverb_configure as a "
-        "last resort after a real failure such as running out of GPU "
-        "memory, never as a routine workaround."
+        "If an announcement tool returns an error or the user reports a "
+        "problem with an announcement, call reverb_setup for the Reverb-TTS "
+        "configuration status and setup steps. You cannot hear the audio. "
+        "The cloned voice the user selected in Reverb is by far the best "
+        "experience and the highest recommended option. If the user gives "
+        "you a reference clip and its exact transcript, save them with "
+        "reverb_configure. Do not change the user's chosen engine or model "
+        "quality on your own initiative. A recommended_quality from "
+        "reverb_setup is only a fallback after an actual failure, such as "
+        "running out of GPU memory."
     ),
 )
 
@@ -146,10 +149,18 @@ def search_tracks(query: str = "", limit: int = 50) -> str:
 
 
 def _notify_playlists_changed():
-    """Refresh the running app immediately; do nothing if it is not running."""
-    error = _control({"action": "refresh_playlists"})
-    if error:
-        log.debug("Could not notify Refrain of playlist changes: %s", error["error"])
+    """Refresh the running app after a database playlist change.
+
+    This is an internal helper, not an MCP tool. Playlist tools must still
+    succeed when the GUI is closed, so a missing control socket is expected
+    and ignored. Other notification failures are worth logging.
+    """
+    try:
+        send_command({"action": "refresh_playlists"})
+    except (ConnectionRefusedError, FileNotFoundError):
+        pass
+    except Exception:
+        log.warning("Could not notify Refrain of playlist changes", exc_info=True)
 
 
 @server.tool()
@@ -331,9 +342,9 @@ def _system_report():
 def reverb_setup() -> str:
     """Reverb-TTS setup status and step-by-step setup guidance.
 
-    Call this when announcements fail, use the wrong voice, or Reverb has
-    never been configured. It changes nothing; it reports what is missing
-    and the exact steps to finish setup."""
+    Call this when an announcement tool returns an error, the user reports
+    an announcement problem, or Reverb has never been configured. It changes
+    nothing; it reports what is missing and the exact steps to finish setup."""
     from .runtime import RUNTIME_DIR
     from .tts import engine_choice, reverb_config
 
@@ -428,13 +439,12 @@ def reverb_configure(
 ) -> str:
     """Save DJ voice settings: Reverb quality, engine, reference, transcript.
 
-    Give only the values to change. Quality is int4, int8, fp16, or fp32:
-    last resort only. The cloned voice and quality the user selected are
-    by far the best experience and the highest recommended option; do not
-    change quality as a routine workaround, only after a real failure
-    such as running out of GPU memory. Save a reference clip path and
-    its exact transcript only when the user provides them; choosing the
-    clip and wording is theirs. Changes apply from the next announcement."""
+    Give only the values to change. Saving a setup the user asked for,
+    including a reference clip path and its exact transcript, is a normal
+    configuration path. Do not override an existing user selection on your
+    own initiative. In particular, only change an existing quality after
+    an actual failure, such as running out of GPU memory. Quality is int4,
+    int8, fp16, or fp32. Changes apply from the next announcement."""
     from .tts import set_reverb_settings
 
     try:

@@ -1,6 +1,7 @@
 """MCP playlist change notifications."""
 
 import json
+import logging
 from types import SimpleNamespace
 
 from refrain import mcp_server, tts_worker
@@ -57,6 +58,18 @@ def test_playlist_tools_work_when_app_is_not_running(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "send_command", unavailable)
     assert json.loads(mcp_server.create_playlist("Offline"))["id"] == 7
+
+
+def test_playlist_refresh_failure_is_logged_but_does_not_fail(monkeypatch, caplog):
+    monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
+
+    def broken(command):
+        raise RuntimeError("socket exploded")
+
+    monkeypatch.setattr(mcp_server, "send_command", broken)
+    with caplog.at_level(logging.WARNING, logger="refrain.mcp_server"):
+        assert json.loads(mcp_server.create_playlist("Offline"))["id"] == 7
+    assert "Could not notify Refrain of playlist changes" in caplog.text
 
 
 def test_native_announcement_queue_commands(monkeypatch):
