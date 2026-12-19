@@ -12,6 +12,7 @@ CC BY-NC 4.0 (non-commercial use with attribution).
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -262,9 +263,20 @@ def _explicit_reverb_error(exc):
     return RuntimeError(f"Reverb-TTS failed: {detail}. Refrain did not switch to Piper.")
 
 
+# Stylised spellings that TTS engines read letter by letter.
+_PRONUNCIATIONS = {"WRLD": "World"}
+
+
+def speakable_text(text):
+    """Rewrite stylised spellings the way they are actually pronounced."""
+    for written, spoken in _PRONUNCIATIONS.items():
+        text = re.sub(rf"\b{written}\b", spoken, text, flags=re.IGNORECASE)
+    return text
+
+
 def synthesize(text, wav_path, engine=None, status=None):
     """Synthesize *text* into *wav_path*. Returns the engine actually used."""
-    text = text[:500]
+    text = speakable_text(text[:500])
     requested = engine or engine_choice()
     engine = requested
     if engine == "auto":

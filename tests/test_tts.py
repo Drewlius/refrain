@@ -22,6 +22,13 @@ def install_voice(directory, name):
     (directory / f"{name}.onnx.json").touch()
 
 
+def test_speakable_text_expands_stylised_spellings():
+    assert tts.speakable_text("Coming up, Wishing Well by Juice WRLD.") == (
+        "Coming up, Wishing Well by Juice World."
+    )
+    assert tts.speakable_text("A normal sentence.") == "A normal sentence."
+
+
 def test_normalize_wav_brings_quiet_speech_near_full_scale(tmp_path):
     import numpy as np
     import soundfile as sf
