@@ -15,7 +15,7 @@ if [ "$ARCH" != "x86_64" ]; then
 	printf 'This build script currently supports x86_64 only, not %s.\n' "$ARCH" >&2
 	exit 1
 fi
-for command in curl python3 mpv ffmpeg sha256sum tar gio; do
+for command in curl python3 mpv ffmpeg sha256sum tar gio ldconfig; do
 	if ! command -v "$command" >/dev/null 2>&1; then
 		printf 'Required build command not found: %s\n' "$command" >&2
 		exit 1
@@ -35,6 +35,16 @@ if [ ! -f "$VENV/.runtime-download-build" ]; then
 	printf 'Installing the player, MCP server, Piper, and PyInstaller\n'
 	"$VENV/bin/python" -m pip install --ignore-installed -e '.[gui,mcp,tts]' pyinstaller
 	touch "$VENV/.runtime-download-build"
+fi
+if ! "$VENV/bin/python" -c 'import gi' >/dev/null 2>&1; then
+	printf 'Installing PyGObject into the packaging environment\n'
+	"$VENV/bin/python" -m pip install 'PyGObject==3.50.0'
+fi
+
+LIBMPV=$(ldconfig -p | awk '/libmpv\.so\.2 .*x86-64/ { print $NF; exit }')
+if [ -z "$LIBMPV" ] || [ ! -e "$LIBMPV" ]; then
+	printf 'libmpv.so.2 not found. Install mpv and its library first.\n' >&2
+	exit 1
 fi
 
 LINUXDEPLOY="$TOOLS/linuxdeploy-$ARCH.AppImage"
@@ -79,7 +89,7 @@ printf 'Bundling mpv, FFmpeg, and native libraries\n'
 	--exclude-library libcuda.so.1 \
 	--executable "$(command -v mpv)" \
 	--executable "$(command -v ffmpeg)" \
-	--library "$(readlink -f /usr/lib/libmpv.so.2)"
+	--library "$(readlink -f "$LIBMPV")"
 cp "$UV" "$APPDIR/usr/bin/uv"
 
 cp -a "$PYINSTALLER_DIST/refrain" "$APPDIR/usr/lib/refrain"
