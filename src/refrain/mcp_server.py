@@ -134,6 +134,21 @@ def _control(command):
     return None
 
 
+def _notify_playlists_changed():
+    """Refresh the running app after a database playlist change.
+
+    Playlist tools must still succeed when the GUI is closed, so a missing
+    control socket is expected and ignored. Other notification failures are
+    worth logging.
+    """
+    try:
+        send_command({"action": "refresh_playlists"})
+    except (ConnectionRefusedError, FileNotFoundError):
+        pass
+    except Exception:
+        log.warning("Could not notify Refrain of playlist changes", exc_info=True)
+
+
 # ---------------------------------------------------------------------- library
 
 
@@ -146,21 +161,6 @@ def search_tracks(query: str = "", limit: int = 50) -> str:
 
 
 # ---------------------------------------------------------------------- playlists
-
-
-def _notify_playlists_changed():
-    """Refresh the running app after a database playlist change.
-
-    This is an internal helper, not an MCP tool. Playlist tools must still
-    succeed when the GUI is closed, so a missing control socket is expected
-    and ignored. Other notification failures are worth logging.
-    """
-    try:
-        send_command({"action": "refresh_playlists"})
-    except (ConnectionRefusedError, FileNotFoundError):
-        pass
-    except Exception:
-        log.warning("Could not notify Refrain of playlist changes", exc_info=True)
 
 
 @server.tool()
