@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from contextlib import ExitStack
+from enum import StrEnum
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -44,6 +45,20 @@ server = MCPServer(
         "running out of GPU memory."
     ),
 )
+
+
+class PlaybackAction(StrEnum):
+    """Playback actions exposed to MCP clients.
+
+    These are not MPRIS method names. ``playback_control`` maps each action
+    to the MPRIS method that implements it.
+    """
+
+    PLAY_OR_PAUSE = "play_or_pause"
+    NEXT_TRACK = "next_track"
+    PREVIOUS_TRACK = "previous_track"
+    STOP_TRACK = "stop_track"
+
 
 _library = None
 
@@ -239,21 +254,32 @@ def play_history(limit: int = 50) -> str:
 
 
 @server.tool()
-def playback_control(action: str) -> str:
-    """Actions: play_or_pause, next_track, previous_track, stop_track."""
+def playback_control(action: PlaybackAction) -> str:
+    """Control playback with a PlaybackAction.
+
+    MCP clients send one of the PlaybackAction values. Each action maps to
+    a differently named method on the MPRIS player interface.
+    """
+    try:
+        action = PlaybackAction(action)
+    except ValueError:
+        return json.dumps(
+            {
+                "error": f"unknown action {action!r}",
+                "valid": [item.value for item in PlaybackAction],
+            }
+        )
     methods_by_action = {
-        "play_or_pause": "PlayPause",
-        "next_track": "Next",
-        "previous_track": "Previous",
-        "stop_track": "Stop",
+        PlaybackAction.PLAY_OR_PAUSE: "PlayPause",
+        PlaybackAction.NEXT_TRACK: "Next",
+        PlaybackAction.PREVIOUS_TRACK: "Previous",
+        PlaybackAction.STOP_TRACK: "Stop",
     }
-    if action not in methods_by_action:
-        return json.dumps({"error": f"unknown action {action!r}", "valid": list(methods_by_action)})
     try:
         _mpris_call(methods_by_action[action])
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
-    return json.dumps({"ok": action})
+    return json.dumps({"ok": action.value})
 
 
 @server.tool()
