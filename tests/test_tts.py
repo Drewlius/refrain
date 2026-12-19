@@ -22,6 +22,19 @@ def install_voice(directory, name):
     (directory / f"{name}.onnx.json").touch()
 
 
+def test_normalize_wav_brings_quiet_speech_near_full_scale(tmp_path):
+    import numpy as np
+    import soundfile as sf
+
+    wav = tmp_path / "quiet.wav"
+    quiet = (0.1 * np.sin(np.linspace(0, 440 * 2 * np.pi, 24000))).astype("float32")
+    sf.write(str(wav), quiet, 24000)
+    tts._normalize_wav(str(wav))
+    audio, rate = sf.read(str(wav))
+    assert rate == 24000
+    assert abs(audio).max() == pytest.approx(0.89, abs=0.01)
+
+
 def test_available_piper_voices_require_model_and_config(monkeypatch, tmp_path):
     monkeypatch.setattr(tts, "VOICES_DIR", tmp_path)
     install_voice(tmp_path, "en_US-joe-medium")

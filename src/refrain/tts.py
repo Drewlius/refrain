@@ -329,6 +329,24 @@ def _apply_pitch(wav_path, semitones):
     os.replace(shifted, wav_path)
 
 
+def _normalize_wav(wav_path):
+    """Scale a synthesized WAV so its peak sits near full scale.
+
+    TTS engines, Reverb in particular, render far quieter than mastered
+    music (peaks around 0.1-0.4 against music near 1.0), so announcements
+    were buried even under ducked playback.
+    """
+    import soundfile as sf
+
+    audio, rate = sf.read(wav_path)
+    if audio.size == 0:
+        return
+    peak = abs(audio).max()
+    if peak <= 0:
+        return
+    sf.write(wav_path, audio * (0.89 / peak), rate)
+
+
 def synthesize_announcement(text, engine=None, status=None):
     """Synthesize and return (engine, wav_path, duration_seconds)."""
     import soundfile as sf
@@ -339,6 +357,7 @@ def synthesize_announcement(text, engine=None, status=None):
     # Cloned voices should stay natural; pitch tweak is for Piper/espeak.
     if used != "reverb":
         _apply_pitch(wav, pitch_semitones())
+    _normalize_wav(wav)
     audio, rate = sf.read(wav)
     return used, wav, len(audio) / rate
 
