@@ -1,4 +1,4 @@
-[![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/Drewlius/refrain/total)
+[![wakatime](https://wakatime.com/badge/github/Drewlius/refrain.svg)](https://wakatime.com/badge/github/Drewlius/refrain) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/Drewlius/refrain/total) [![AppImage](https://img.shields.io/badge/AppImage-available-blue.svg)](https://github.com/Drewlius/refrain/releases/latest)
 
 
 # <div align=center>Refrain</div>
