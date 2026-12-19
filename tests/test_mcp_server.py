@@ -194,18 +194,20 @@ def test_reverb_configure_sets_quality_and_rejects_unknown(monkeypatch):
     from refrain import tts
 
     saved = []
-    monkeypatch.setattr(tts, "set_reverb_variant", saved.append)
-    assert json.loads(mcp_server.reverb_configure("int4")) == {
-        "variant": "int4",
+    monkeypatch.setattr(
+        tts, "set_reverb_settings", lambda **kwargs: saved.append(kwargs) or {"variant": "int4"}
+    )
+    assert json.loads(mcp_server.reverb_configure(variant="int4")) == {
+        "updated": {"variant": "int4"},
         "applies": "next announcement",
     }
-    assert saved == ["int4"]
+    assert saved == [{"variant": "int4", "engine": None, "reference": None, "transcript": None}]
 
-    def reject(variant):
+    def reject(**kwargs):
         raise ValueError("Unknown Reverb model quality: bogus. Valid: int4, int8, fp16, fp32")
 
-    monkeypatch.setattr(tts, "set_reverb_variant", reject)
-    assert "error" in json.loads(mcp_server.reverb_configure("bogus"))
+    monkeypatch.setattr(tts, "set_reverb_settings", reject)
+    assert "error" in json.loads(mcp_server.reverb_configure(variant="bogus"))
 
 
 def test_blocking_wait_tool_is_not_exposed():

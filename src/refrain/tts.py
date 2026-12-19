@@ -58,18 +58,44 @@ def reverb_configured():
 
 
 REVERB_VARIANTS = ("int4", "int8", "fp16", "fp32")
+TTS_ENGINES = ("auto", "reverb", "piper", "espeak")
 
 
 def set_reverb_variant(variant):
     """Persist the Reverb model quality. Takes effect at the next synthesis."""
-    if variant not in REVERB_VARIANTS:
-        raise ValueError(
-            f"Unknown Reverb model quality: {variant}. Valid: {', '.join(REVERB_VARIANTS)}"
-        )
+    return set_reverb_settings(variant=variant)["variant"]
+
+
+def set_reverb_settings(variant=None, engine=None, reference=None, transcript=None):
+    """Persist DJ voice settings the agent is allowed to change.
+
+    Only the values given are written. Returns what changed. Takes effect
+    at the next synthesis.
+    """
+    changed = {}
     settings = _settings()
-    settings.setValue("tts/reverb/variant", variant)
+    if variant is not None:
+        if variant not in REVERB_VARIANTS:
+            raise ValueError(
+                f"Unknown Reverb model quality: {variant}. Valid: {', '.join(REVERB_VARIANTS)}"
+            )
+        settings.setValue("tts/reverb/variant", variant)
+        changed["variant"] = variant
+    if engine is not None:
+        if engine not in TTS_ENGINES:
+            raise ValueError(f"Unknown TTS engine: {engine}. Valid: {', '.join(TTS_ENGINES)}")
+        settings.setValue("tts/engine", engine)
+        changed["engine"] = engine
+    if reference is not None:
+        settings.setValue("tts/reverb/reference", reference)
+        changed["reference"] = reference
+    if transcript is not None:
+        settings.setValue("tts/reverb/transcript", transcript)
+        changed["transcript"] = transcript
+    if not changed:
+        raise ValueError("Nothing to change")
     settings.sync()
-    return variant
+    return changed
 
 
 # ---------------------------------------------------------------------- piper

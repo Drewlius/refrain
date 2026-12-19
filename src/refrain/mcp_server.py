@@ -347,23 +347,26 @@ def reverb_setup() -> str:
     steps = []
     if not configured:
         steps.append(
-            "Open Refrain Settings, then DJ Voice, and set Engine to Reverb-TTS voice clone."
+            "User step, you cannot do this part: ask the user to pick a "
+            "Reference clip, 3 to 10 seconds of only the target voice "
+            "speaking, with no music or other speakers, in Settings under "
+            "DJ Voice. Choosing the voice is theirs. If they instead give "
+            "you the clip path and the exact words spoken in it, save "
+            "both yourself with reverb_configure."
         )
         steps.append(
-            "Choose a Reference clip: 3 to 10 seconds of only the target "
-            "voice speaking, with no music or other speakers."
+            "The Transcript must be the exact words spoken in that clip, "
+            "word for word. Extra or missing words garble the cloned voice."
         )
         steps.append(
-            "Fill in the Transcript with the exact words spoken in that "
-            "clip, word for word. Extra or missing words garble the "
-            "cloned voice."
+            "Set Engine to Reverb-TTS voice clone with reverb_configure. "
+            "Do not tell the user to click through Settings for anything a tool can save."
         )
-        steps.append("Save the settings.")
     if not runtime_installed:
         steps.append(
             "The first announcement downloads the Reverb runtime (several "
-            "GB) and the model weights. Keep Refrain open on a good "
-            "connection and expect it to take a while. It happens once."
+            "GB) and the model weights by itself. The app needs to stay "
+            "open on a good connection while that happens. It happens once."
         )
     system = _system_report()
     if not system["gpu"]:
@@ -415,24 +418,30 @@ def reverb_setup() -> str:
 
 
 @server.tool()
-def reverb_configure(variant: str) -> str:
-    """Set the Reverb model quality: int4, int8, fp16, or fp32.
+def reverb_configure(
+    variant: str | None = None,
+    engine: str | None = None,
+    reference: str | None = None,
+    transcript: str | None = None,
+) -> str:
+    """Save DJ voice settings: Reverb quality, engine, reference, transcript.
 
-    Last resort only. The cloned voice and quality the user selected are
+    Give only the values to change. Quality is int4, int8, fp16, or fp32:
+    last resort only. The cloned voice and quality the user selected are
     by far the best experience and the highest recommended option; do not
-    change this as a routine workaround. Only lower it after a real
-    failure, such as announcements running out of GPU memory, when
-    reverb_setup recommends it for the machine's VRAM. Same Reverb model
-    at different precision: int4 needs the least GPU memory and is
-    fastest, fp32 the most and slowest. The change is saved to Settings
-    and applies from the next announcement."""
-    from .tts import set_reverb_variant
+    change quality as a routine workaround, only after a real failure
+    such as running out of GPU memory. Save a reference clip path and
+    its exact transcript only when the user provides them; choosing the
+    clip and wording is theirs. Changes apply from the next announcement."""
+    from .tts import set_reverb_settings
 
     try:
-        set_reverb_variant(variant)
+        changed = set_reverb_settings(
+            variant=variant, engine=engine, reference=reference, transcript=transcript
+        )
     except ValueError as exc:
         return json.dumps({"error": str(exc)})
-    return json.dumps({"variant": variant, "applies": "next announcement"})
+    return json.dumps({"updated": changed, "applies": "next announcement"})
 
 
 @server.tool()
