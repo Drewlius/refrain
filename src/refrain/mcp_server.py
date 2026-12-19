@@ -539,6 +539,11 @@ def _ensure_app_running():
 
 def _launch_gui():
     try:
+        # APPIMAGE is not registered by the system when a file is
+        # downloaded. The AppImage runtime sets it in the environment of
+        # every process it launches, so it is present here because this
+        # MCP server itself was started as "<file>.AppImage --mcp" using
+        # the absolute path from the client's MCP configuration.
         appimage = os.environ.get("APPIMAGE")
         if appimage:
             command = [appimage]
