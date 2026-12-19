@@ -13,29 +13,35 @@ packaging/build-appimage.sh
 The script creates an isolated packaging environment in `build/appimage`, downloads linuxdeploy and appimagetool on the first build, and writes:
 
 ```text
-dist/Refrain-1.0.0-x86_64.AppImage
-dist/Refrain-1.0.0-x86_64.AppImage.sha256
+dist/Refrain-1.1.0-x86_64.AppImage
+dist/Refrain-1.1.0-x86_64.AppImage.sha256
 ```
 
 The build system and glibc version are recorded in `usr/share/refrain/build-info.txt` inside the AppImage. Build on the oldest distribution you intend to support. A binary built on a newer system may not run on older distributions.
 
+## GitHub Actions
+
+The `AppImage` workflow runs on `ubuntu-24.04` and builds inside an `ubuntu:22.04` container, so the packaged binaries target glibc 2.35. The container's mpv package is 0.34 and lacks PipeWire audio output, so the workflow builds mpv 0.35.1 with PipeWire, PulseAudio, and ALSA support before packaging. It runs when a release is published or manually from the Actions tab with a `release_tag` input. A release builds its tag; a manual run builds the branch the workflow ran from and uploads to `release_tag`, so an existing release can be rebuilt with current fixes. Both paths build the AppImage and upload it and the checksum to the release, replacing any existing assets with the same names. The workflow uses no external actions, so it works with repository policies that restrict actions to repositories owned by the account.
+
+The workflow fails if any packaged binary requires a glibc symbol newer than 2.35. Building on a rolling distribution such as Arch or Garuda produces an AppImage that requires that system's glibc and will not run on older distributions or on the AppImage hub.
+
 ## Run
 
 ```sh
-chmod +x Refrain-1.0.0-x86_64.AppImage
-./Refrain-1.0.0-x86_64.AppImage
+chmod +x Refrain-1.1.0-x86_64.AppImage
+./Refrain-1.1.0-x86_64.AppImage
 ```
 
 If the system does not have FUSE available:
 
 ```sh
-./Refrain-1.0.0-x86_64.AppImage --appimage-extract-and-run
+./Refrain-1.1.0-x86_64.AppImage --appimage-extract-and-run
 ```
 
 Print the packaged version:
 
 ```sh
-./Refrain-1.0.0-x86_64.AppImage --version
+./Refrain-1.1.0-x86_64.AppImage --version
 ```
 
 ## Piper voices
@@ -43,7 +49,7 @@ Print the packaged version:
 Install a Piper voice directly through the AppImage:
 
 ```sh
-./Refrain-1.0.0-x86_64.AppImage --install-piper en_US-ryan-high
+./Refrain-1.1.0-x86_64.AppImage --install-piper en_US-ryan-high
 ```
 
 The voice is stored in `~/.local/share/refrain/voices` and can be selected in **Settings > DJ Voice**. Omit the voice name to install `en_US-ryan-high` by default.
@@ -64,7 +70,7 @@ Use the AppImage with `--mcp` as the local MCP command:
     "servers": {
       "refrain": {
         "type": "local",
-        "command": ["/absolute/path/Refrain-1.0.0-x86_64.AppImage", "--mcp"],
+        "command": ["/absolute/path/Refrain-1.1.0-x86_64.AppImage", "--mcp"],
         "disabled": false
       }
     }

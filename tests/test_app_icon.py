@@ -26,7 +26,7 @@ def test_packaged_icon_loads_for_application_and_tray():
 
 def test_release_version_is_consistent():
     project = tomllib.loads(Path("pyproject.toml").read_text())
-    assert __version__ == project["project"]["version"] == "1.0.0"
+    assert __version__ == project["project"]["version"] == "1.1.0"
 
 
 def test_version_option(monkeypatch, capsys):

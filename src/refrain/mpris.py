@@ -261,7 +261,7 @@ class MprisService:
 
         if self._loop:
             source = GLib.idle_source_new()
-            source.set_callback(lambda: (emit(), False)[1])
+            source.set_callback(lambda *_args: (emit(), False)[1])
             source.attach(self._ctx)
 
     def update_playback_status(self, status):

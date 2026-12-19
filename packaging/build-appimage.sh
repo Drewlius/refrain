@@ -15,7 +15,7 @@ if [ "$ARCH" != "x86_64" ]; then
 	printf 'This build script currently supports x86_64 only, not %s.\n' "$ARCH" >&2
 	exit 1
 fi
-for command in curl python3 mpv ffmpeg sha256sum tar gio; do
+for command in curl python3 mpv ffmpeg sha256sum tar gio ldconfig; do
 	if ! command -v "$command" >/dev/null 2>&1; then
 		printf 'Required build command not found: %s\n' "$command" >&2
 		exit 1
@@ -35,6 +35,16 @@ if [ ! -f "$VENV/.runtime-download-build" ]; then
 	printf 'Installing the player, MCP server, Piper, and PyInstaller\n'
 	"$VENV/bin/python" -m pip install --ignore-installed -e '.[gui,mcp,tts]' pyinstaller
 	touch "$VENV/.runtime-download-build"
+fi
+if ! "$VENV/bin/python" -c 'import gi' >/dev/null 2>&1; then
+	printf 'Installing PyGObject into the packaging environment\n'
+	"$VENV/bin/python" -m pip install 'PyGObject==3.50.0'
+fi
+
+LIBMPV=$(ldconfig -p | awk '/libmpv\.so\.2 .*x86-64/ && !found { print $NF; found=1 }')
+if [ -z "$LIBMPV" ] || [ ! -e "$LIBMPV" ]; then
+	printf 'libmpv.so.2 not found. Install mpv and its library first.\n' >&2
+	exit 1
 fi
 
 LINUXDEPLOY="$TOOLS/linuxdeploy-$ARCH.AppImage"
@@ -70,7 +80,7 @@ printf 'Building Refrain %s with PyInstaller\n' "$VERSION"
 	packaging/refrain.spec
 
 if [ -d "$APPDIR" ]; then
-	gio trash "$APPDIR"
+	gio trash "$APPDIR" 2>/dev/null || rm -rf "$APPDIR"
 fi
 mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/bin"
 printf 'Bundling mpv, FFmpeg, and native libraries\n'
@@ -79,11 +89,43 @@ printf 'Bundling mpv, FFmpeg, and native libraries\n'
 	--exclude-library libcuda.so.1 \
 	--executable "$(command -v mpv)" \
 	--executable "$(command -v ffmpeg)" \
-	--library "$(readlink -f /usr/lib/libmpv.so.2)"
+	--library "$(readlink -f "$LIBMPV")"
 cp "$UV" "$APPDIR/usr/bin/uv"
 
 cp -a "$PYINSTALLER_DIST/refrain" "$APPDIR/usr/lib/refrain"
 ln -s ../lib/refrain/refrain "$APPDIR/usr/bin/refrain"
+
+# The bundled libpipewire looks for its SPA plugins in a build-host-specific
+# path that does not exist on other distributions, which makes playback crash.
+# Ship the matching plugins next to it and point SPA_PLUGIN_DIR at them (AppRun).
+SPA_DIR=""
+for candidate in /usr/lib/x86_64-linux-gnu/spa-0.2 /usr/lib/spa-0.2; do
+	if [ -d "$candidate/support" ]; then
+		SPA_DIR="$candidate"
+		break
+	fi
+done
+if [ -z "$SPA_DIR" ]; then
+	printf 'PipeWire SPA plugin directory (spa-0.2) not found; install libspa-0.2-modules.\n' >&2
+	exit 1
+fi
+cp -a "$SPA_DIR" "$APPDIR/usr/lib/spa-0.2"
+
+# Same problem for the bundled client's PipeWire modules: it looks for them
+# in a build-host-specific path. Ship them and set PIPEWIRE_MODULE_DIR (AppRun).
+PW_MODULE_DIR=""
+for candidate in /usr/lib/x86_64-linux-gnu/pipewire-0.3 /usr/lib/pipewire-0.3; do
+	if [ -f "$candidate/libpipewire-module-protocol-native.so" ]; then
+		PW_MODULE_DIR="$candidate"
+		break
+	fi
+done
+if [ -z "$PW_MODULE_DIR" ]; then
+	printf 'PipeWire module directory (pipewire-0.3) not found; install libpipewire-0.3-modules.\n' >&2
+	exit 1
+fi
+cp -a "$PW_MODULE_DIR" "$APPDIR/usr/lib/pipewire-0.3"
+
 cp packaging/AppRun "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
 mkdir -p "$APPDIR/usr/share/applications"
@@ -120,7 +162,7 @@ mkdir -p "$APPDIR/usr/share/refrain"
 
 printf 'Creating %s\n' "$OUTPUT"
 if [ -f "$OUTPUT" ]; then
-	gio trash "$OUTPUT"
+	gio trash "$OUTPUT" 2>/dev/null || rm -f "$OUTPUT"
 fi
 ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUTPUT"
 chmod +x "$OUTPUT"

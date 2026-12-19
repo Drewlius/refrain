@@ -5,5 +5,13 @@ HERE=$(dirname "$(readlink -f "$0")")
 export PATH="$HERE/usr/bin:$PATH"
 export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# The bundled libpipewire cannot find its SPA plugins in the host's layout on
+# every distribution; use the ones shipped inside the AppImage.
+if [ -d "$HERE/usr/lib/spa-0.2" ]; then
+	export SPA_PLUGIN_DIR="$HERE/usr/lib/spa-0.2"
+fi
+if [ -d "$HERE/usr/lib/pipewire-0.3" ]; then
+	export PIPEWIRE_MODULE_DIR="$HERE/usr/lib/pipewire-0.3"
+fi
 
 exec "$HERE/usr/lib/refrain/refrain" "$@"
