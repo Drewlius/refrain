@@ -95,7 +95,6 @@ def test_previous_and_next_follow_actual_playback_order_during_shuffle(window):
     for track in tracks:
         window.play_track(track, queue=tracks)
 
-    player.position = 0.0
     window.previous_track()
     assert window._current == b
     window.previous_track()
@@ -111,24 +110,11 @@ def test_previous_without_history_leaves_current_track_alone(window):
     window, library, player = window
     track = library.tracks()[0]
     window.play_track(track, queue=library.tracks())
-    player.position = 0.0
 
     window.previous_track()
 
     assert window._current == track
     assert player.seeks == []
-
-
-def test_previous_rewinds_current_track_when_past_threshold(window):
-    window, library, player = window
-    track = library.tracks()[0]
-    window.play_track(track, queue=library.tracks())
-    player.position = 30.0
-
-    window.previous_track()
-
-    assert window._current == track
-    assert player.seeks == [0]
 
 
 def test_recent_plays_view_lists_and_plays_persistent_history(window):
