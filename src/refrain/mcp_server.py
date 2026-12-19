@@ -305,6 +305,14 @@ def announce(text: str) -> str:
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
 
 
+def _recommended_quality(vram_gb):
+    if vram_gb >= 12:
+        return "fp32"
+    if vram_gb >= 8:
+        return "fp16"
+    return "int8"
+
+
 def _system_report():
     """Hardware facts that decide whether Reverb will run well here."""
     import shutil
@@ -337,16 +345,7 @@ def _system_report():
     except Exception:
         log.debug("could not read /proc/meminfo", exc_info=True)
     disk_free_gb = round(shutil.disk_usage(Path.home()).free / 1024**3, 1)
-    if not gpu:
-        recommended = "int4"
-    elif vram_gb >= 24:
-        recommended = "fp32"
-    elif vram_gb >= 12:
-        recommended = "fp16"
-    elif vram_gb >= 8:
-        recommended = "int8"
-    else:
-        recommended = "int4"
+    recommended = _recommended_quality(vram_gb)
     return {
         "gpu": gpu,
         "vram_gb": vram_gb,
@@ -407,8 +406,9 @@ def reverb_setup() -> str:
             "while to generate. Keep the user's cloned voice and chosen "
             "quality: that is by far the best experience. Only as a last "
             "resort, if CPU generation is unusably slow, reverb_configure "
-            "can lower the Model quality, which is the same Reverb model "
-            "at lower precision, not a different engine."
+            f"can lower the Model quality to {system['recommended_quality']}, "
+            "which is the same Reverb model at lower precision, not a "
+            "different engine."
         )
     elif config["variant"] in ("fp32", "fp16") and system["vram_gb"] < 12:
         steps.append(

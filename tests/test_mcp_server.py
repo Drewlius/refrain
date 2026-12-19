@@ -175,7 +175,15 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["variant"] == "fp32"
 
 
-def test_reverb_setup_recommends_int4_without_gpu(monkeypatch):
+def test_recommended_quality_tiers():
+    assert mcp_server._recommended_quality(12) == "fp32"
+    assert mcp_server._recommended_quality(11.9) == "fp16"
+    assert mcp_server._recommended_quality(8) == "fp16"
+    assert mcp_server._recommended_quality(7.9) == "int8"
+    assert mcp_server._recommended_quality(0) == "int8"
+
+
+def test_reverb_setup_recommends_int8_without_gpu(monkeypatch):
     from refrain import tts
 
     monkeypatch.setattr(tts, "engine_choice", lambda: "reverb")
@@ -197,11 +205,11 @@ def test_reverb_setup_recommends_int4_without_gpu(monkeypatch):
             "vram_gb": 0.0,
             "ram_gb": 8.0,
             "disk_free_gb": 100.0,
-            "recommended_quality": "int4",
+            "recommended_quality": "int8",
         },
     )
     result = json.loads(mcp_server.reverb_setup())
-    assert result["system"]["recommended_quality"] == "int4"
+    assert result["system"]["recommended_quality"] == "int8"
     assert any("CPU" in step for step in result["steps"])
 
 
