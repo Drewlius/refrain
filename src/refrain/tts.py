@@ -77,18 +77,18 @@ def set_reverb_settings(variant=None, engine=None, reference=None, transcript=No
     Only the values given are written. Returns what changed. Takes effect
     at the next synthesis.
     """
+    if variant is not None and variant not in REVERB_VARIANTS:
+        raise ValueError(
+            f"Unknown Reverb model quality: {variant}. Valid: {', '.join(REVERB_VARIANTS)}"
+        )
+    if engine is not None and engine not in TTS_ENGINES:
+        raise ValueError(f"Unknown TTS engine: {engine}. Valid: {', '.join(TTS_ENGINES)}")
     changed = {}
     settings = _settings()
     if variant is not None:
-        if variant not in REVERB_VARIANTS:
-            raise ValueError(
-                f"Unknown Reverb model quality: {variant}. Valid: {', '.join(REVERB_VARIANTS)}"
-            )
         settings.setValue("tts/reverb/variant", variant)
         changed["variant"] = variant
     if engine is not None:
-        if engine not in TTS_ENGINES:
-            raise ValueError(f"Unknown TTS engine: {engine}. Valid: {', '.join(TTS_ENGINES)}")
         settings.setValue("tts/engine", engine)
         changed["engine"] = engine
     if reference is not None:

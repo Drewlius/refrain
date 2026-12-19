@@ -125,22 +125,22 @@ def test_mcp_startup_launches_gui_only_when_app_is_absent(monkeypatch):
 
     monkeypatch.setattr(mcp_server.subprocess, "Popen", FakePopen)
     monkeypatch.setenv("APPIMAGE", "/home/user/Applications/Refrain.AppImage")
+    monkeypatch.setattr(mcp_server.server, "run", lambda transport: None)
 
-    checks = {"count": 0}
+    running = {"value": False}
 
-    def absent_then_running(name):
-        checks["count"] += 1
-        if checks["count"] == 1:
-            raise RuntimeError("no app")
-        return "Paused"
+    def status(name):
+        if running["value"]:
+            return "Paused"
+        raise RuntimeError("no app")
 
-    monkeypatch.setattr(mcp_server, "_mpris_get", absent_then_running)
-    mcp_server._ensure_app_running()
+    monkeypatch.setattr(mcp_server, "_mpris_get", status)
+    mcp_server.main()
     assert launched == [["/home/user/Applications/Refrain.AppImage"]]
 
+    running["value"] = True
     launched.clear()
-    monkeypatch.setattr(mcp_server, "_mpris_get", lambda name: "Paused")
-    mcp_server._ensure_app_running()
+    mcp_server.main()
     assert launched == []
 
 
@@ -252,19 +252,17 @@ def test_removed_tools_are_not_exposed():
     assert not hasattr(mcp_server, "library_stats")
 
 
-def test_playback_control_uses_explicit_actions(monkeypatch):
+def test_playback_control_uses_mpris_methods(monkeypatch):
     calls = []
     monkeypatch.setattr(mcp_server, "_mpris_call", lambda method: calls.append(method))
 
-    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackAction.PLAY_OR_PAUSE)) == {
-        "ok": "play_or_pause"
+    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackMethod.PLAY_PAUSE)) == {
+        "ok": "PlayPause"
     }
-    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackAction.NEXT_TRACK)) == {
-        "ok": "next_track"
-    }
+    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackMethod.NEXT)) == {"ok": "Next"}
     assert calls == ["PlayPause", "Next"]
     with pytest.raises(ValueError):
-        mcp_server.PlaybackAction("play")
+        mcp_server.PlaybackMethod("play_or_pause")
 
 
 def test_app_status_checks_mpris_and_control(monkeypatch):

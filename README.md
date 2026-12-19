@@ -144,7 +144,7 @@ queue_announcement     clear_announcements
 ```
 
 #### Notes
-- `app_status` checks whether Refrain is running and ready for commands. `play_playlist` and `play_tracks` replace the queue. `play_or_pause` toggles playback.
+- `app_status` checks whether Refrain is running and ready for commands. `play_playlist` and `play_tracks` replace the queue. `playback_control` with `PlayPause` toggles playback.
 - `queue_announcement` starts synthesis on submission and stores the WAV. The first song waits for its announcement. Submissions share one isolated worker, which exits after 15 idle seconds and releases its VRAM. Sequential transitions ramp music down to 25 percent, speak, then ramp the next track back up.
 - `clear_announcements` cancels waiting announcements for one track or the whole queue. The native queue is in-memory and clears when Refrain exits.
 - `announce` speaks a one-off interruption immediately.

@@ -31,9 +31,12 @@ jobs:
             --pattern 'Refrain-*-x86_64.AppImage' --dir .
 
       - name: Verify Reverb inside a minimal Ubuntu 22.04 container
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           appimage=$(find "$PWD" -maxdepth 1 -name 'Refrain-*-x86_64.AppImage' -print -quit)
           docker run --rm \
+            -e APPIMAGE_EXTRACT_AND_RUN \
             -v "$PWD:/work" \
             -w /work \
             ubuntu:22.04 bash -euxo pipefail -c '

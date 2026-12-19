@@ -160,7 +160,8 @@ def main():
     data_home = home / "share"
     cache_home = home / "cache"
     runtime_dir = home / "runtime"
-    for directory in (config_home, data_home, cache_home, runtime_dir):
+    tmp_dir = home / "tmp"
+    for directory in (config_home, data_home, cache_home, runtime_dir, tmp_dir):
         directory.mkdir(parents=True, exist_ok=True)
     runtime_dir.chmod(0o700)
 
@@ -174,18 +175,17 @@ def main():
         reference_text = REFERENCE_TEXT
         subprocess.run([espeak, "-w", str(reference), REFERENCE_TEXT], check=True)
 
-    # Pre-set HOME/XDG variables in the environment win, so a local run can
-    # reuse an installed Reverb runtime and model cache while the settings
-    # stay isolated. A bare environment gets a fully isolated home.
+    # Force an isolated home so host XDG settings cannot leak into the test.
     env = dict(os.environ)
-    env.setdefault("HOME", str(home))
-    env.setdefault("XDG_CONFIG_HOME", str(config_home))
-    env.setdefault("XDG_DATA_HOME", str(data_home))
-    env.setdefault("XDG_CACHE_HOME", str(cache_home))
-    env.setdefault("XDG_RUNTIME_DIR", str(runtime_dir))
-    env.setdefault("APPIMAGE_EXTRACT_AND_RUN", "1")
+    env["HOME"] = str(home)
+    env["XDG_CONFIG_HOME"] = str(config_home)
+    env["XDG_DATA_HOME"] = str(data_home)
+    env["XDG_CACHE_HOME"] = str(cache_home)
+    env["XDG_RUNTIME_DIR"] = str(runtime_dir)
+    env["TMPDIR"] = str(tmp_dir)
+    env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
     env["QT_QPA_PLATFORM"] = "offscreen"
-    config_home = Path(env["XDG_CONFIG_HOME"])
+    config_home = Path(config_home)
 
     config_dir = config_home / "Refrain"
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -224,11 +224,7 @@ def main():
     if duration <= 0:
         return fail(f"announcement has no duration: {result}")
 
-    candidates = [
-        path
-        for path in Path(tempfile.gettempdir()).glob("tmp*.wav")
-        if path.stat().st_mtime >= started
-    ]
+    candidates = [path for path in tmp_dir.glob("tmp*.wav") if path.stat().st_mtime >= started]
     if not candidates:
         return fail("no announcement WAV was produced")
     newest = max(candidates, key=lambda path: path.stat().st_mtime)
