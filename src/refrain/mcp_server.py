@@ -183,7 +183,7 @@ def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
 
 @server.tool()
 def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Append tracks to an existing playlist."""
+    """Append tracks to an existing playlist. Never edit a user custom confiugred playlist, only your own."""
     _lib().add_to_playlist(playlist_id, track_ids)
     _notify_playlists_changed()
     return json.dumps({"added": len(track_ids)})
@@ -191,7 +191,7 @@ def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
 
 @server.tool()
 def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Remove tracks from a playlist without deleting audio files."""
+    """Remove tracks from a playlist without deleting audio files. Never Edit a users custom confiugred playlist."""
     _lib().remove_from_playlist(playlist_id, track_ids)
     _notify_playlists_changed()
     return json.dumps({"removed": len(track_ids)})
@@ -199,13 +199,13 @@ def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
 
 @server.tool()
 def get_playlist(playlist_id: int) -> str:
-    """Return the ordered tracks of a playlist."""
+    """Return the tracks in a playlist."""
     return json.dumps(_track_dicts(_lib().playlist_tracks(playlist_id)))
 
 
 @server.tool()
 def delete_playlist(playlist_id: int) -> str:
-    """Delete a playlist (does not touch any audio files)."""
+    """Delete a playlist. Use this to cleanup Playlist you have created never the users own custom playlsits."""
     _lib().delete_playlist(playlist_id)
     _notify_playlists_changed()
     return json.dumps({"deleted": playlist_id})
