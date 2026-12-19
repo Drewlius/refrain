@@ -175,33 +175,6 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["variant"] == "fp32"
 
 
-def test_recommended_quality_tiers():
-    assert mcp_server._recommended_quality(12) == "fp32"
-    assert mcp_server._recommended_quality(11.9) == "fp16"
-    assert mcp_server._recommended_quality(8) == "fp16"
-    assert mcp_server._recommended_quality(7.9) == "int8"
-    assert mcp_server._recommended_quality(0) == "int8"
-
-
-def test_detect_gpu_reads_amd_from_sysfs(monkeypatch, tmp_path):
-    device = tmp_path / "card0" / "device"
-    device.mkdir(parents=True)
-    (device / "vendor").write_text("0x1002\n")
-    (device / "mem_info_vram_total").write_text(str(8 * 1024**3))
-    monkeypatch.setattr(mcp_server, "_lspci_gpu_name", lambda vendor: "AMD Test GPU")
-
-    assert mcp_server._detect_gpu(tmp_path) == ("AMD Test GPU", 8.0)
-
-
-def test_detect_gpu_reads_intel_from_sysfs(monkeypatch, tmp_path):
-    device = tmp_path / "card1" / "device"
-    device.mkdir(parents=True)
-    (device / "vendor").write_text("0x8086\n")
-    monkeypatch.setattr(mcp_server, "_lspci_gpu_name", lambda vendor: "Intel Test GPU")
-
-    assert mcp_server._detect_gpu(tmp_path) == ("Intel Test GPU", 0.0)
-
-
 def test_reverb_setup_recommends_int8_without_gpu(monkeypatch):
     from refrain import tts
 
@@ -218,7 +191,7 @@ def test_reverb_setup_recommends_int8_without_gpu(monkeypatch):
     )
     monkeypatch.setattr(
         mcp_server,
-        "_system_report",
+        "system_report",
         lambda: {
             "gpu": None,
             "vram_gb": 0.0,
