@@ -158,7 +158,9 @@ class SettingsDialog(QDialog):
         form.addRow("Model quality", self.variant)
 
         self.pronunciations = QLineEdit(settings.value("tts/pronunciations", ""))
-        self.pronunciations.setPlaceholderText("Pronunciations: WRLD=World, ...")
+        self.pronunciations.setPlaceholderText(
+            "Format: Written=Spoken, separated by commas. Example: WRLD=World, 2Pac=Two Pack"
+        )
         form.addRow("Pronunciations", self.pronunciations)
 
         self.test_button = QPushButton("Test Voice")

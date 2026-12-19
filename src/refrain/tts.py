@@ -266,13 +266,17 @@ def _explicit_reverb_error(exc):
 def _pronunciations():
     """User pronunciation overrides from Settings, as {written: spoken}.
 
-    Stored in ``tts/pronunciations`` as comma or newline separated
+    Stored in ``tts/pronunciations`` as comma or semicolon separated
     ``written=spoken`` pairs, e.g. ``WRLD=World`` for stylised spellings
     that TTS engines would otherwise read letter by letter.
     """
+    return parse_pronunciations(str(_settings().value("tts/pronunciations", "") or ""))
+
+
+def parse_pronunciations(raw):
+    """Parse ``WRLD=World, 2Pac=Two Pack`` style pronunciation entries."""
     pairs = {}
-    raw = str(_settings().value("tts/pronunciations", "") or "")
-    for part in re.split(r"[,\n]", raw):
+    for part in re.split(r"[,;\n]", raw):
         if "=" in part:
             written, spoken = part.split("=", 1)
             if written.strip() and spoken.strip():

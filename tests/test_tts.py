@@ -22,6 +22,16 @@ def install_voice(directory, name):
     (directory / f"{name}.onnx.json").touch()
 
 
+def test_parse_pronunciations_accepts_commas_and_semicolons():
+    assert tts.parse_pronunciations("WRLD=World, 2Pac=Two Pack; AC-DC=Ay See Dee See") == {
+        "WRLD": "World",
+        "2Pac": "Two Pack",
+        "AC-DC": "Ay See Dee See",
+    }
+    assert tts.parse_pronunciations("") == {}
+    assert tts.parse_pronunciations("no equals sign") == {}
+
+
 def test_speakable_text_uses_user_pronunciations():
     pairs = {"WRLD": "World"}
     assert tts.speakable_text("Coming up, Wishing Well by Juice WRLD.", pairs) == (
