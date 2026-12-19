@@ -62,13 +62,16 @@ sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
 
 - On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
 - The `instal.sh` script creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
->> To install the speech engine choose one of or both, I recommend `--with-reverb`:
+- To install the speech engine choose one of or both, I recommend `--with-reverb`:
 - you can download both at the same time with `./install.sh --with-reverb --with-piper ` However if hardware permits just install Reverb you will be much more pleased with that engine.
 - See [the complete DJ setup guide](docs/dj-setup.md) for furrther voice installation, agent mcp configuration, testing, and troubleshooting documentation.
 
 ---
 
 ![Refrain Example](data/refrain_example.png)
+![Refrain-Settings](data/refrain-settings.png)
+![Refrain-equalizer](data/refrain-equalizer.png)
+![Refrain-albulms](data/refrain-albums.png)
 ## <div align=center> DJ mode</div>
 This is the fun part. Refrain ships a local MCP server (`refrain-mcp`). An AI agent can search your library, create playlists from your listening habits, control the queue, and speak DJ announcements with a Text-To-Speech voice.
 
