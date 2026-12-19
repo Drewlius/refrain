@@ -33,7 +33,12 @@ server = MCPServer(
         "commentary, use queue_announcement before playback; it is non-blocking "
         "and fires at track start. Use announce for an immediate interruption. "
         "If announcements fail or sound wrong, call reverb_setup for the "
-        "Reverb-TTS configuration status and setup steps."
+        "Reverb-TTS configuration status and setup steps. The cloned voice "
+        "the user selected in Reverb is by far the best experience and "
+        "the highest recommended option: keep their engine and model "
+        "quality as they chose them, and treat reverb_configure as a "
+        "last resort after a real failure such as running out of GPU "
+        "memory, never as a routine workaround."
     ),
 )
 
@@ -364,18 +369,23 @@ def reverb_setup() -> str:
     if not system["gpu"]:
         steps.append(
             "No NVIDIA GPU was detected. Reverb still runs, on the CPU, "
-            "which works but is slow. The int4 Model quality in Settings "
-            "is the same Reverb model at lower precision and is the "
-            "least slow on CPU. Piper and espeak are not substitutes; "
-            "do not switch engines to work around this."
+            "which works but is slow, so expect announcements to take a "
+            "while to generate. Keep the user's cloned voice and chosen "
+            "quality: that is by far the best experience. Only as a last "
+            "resort, if CPU generation is unusably slow, reverb_configure "
+            "can lower the Model quality, which is the same Reverb model "
+            "at lower precision, not a different engine."
         )
     elif config["variant"] in ("fp32", "fp16") and system["vram_gb"] < 12:
         steps.append(
             f"This GPU has {system['vram_gb']} GB of VRAM, which is tight "
-            f"for the {config['variant']} Model quality. If announcements "
-            "run out of GPU memory, call reverb_configure with "
-            f"{system['recommended_quality']}. That is the same Reverb "
-            "model at lower precision, not a different engine."
+            f"for the {config['variant']} Model quality. Keep the user's "
+            "chosen quality if it works: their cloned voice at their "
+            "setting is by far the best experience. Only as a last "
+            "resort, after announcements actually run out of GPU memory, "
+            f"call reverb_configure with {system['recommended_quality']}. "
+            "That is the same Reverb model at lower precision, not a "
+            "different engine."
         )
     if system["disk_free_gb"] < 15:
         steps.append(
@@ -408,10 +418,14 @@ def reverb_setup() -> str:
 def reverb_configure(variant: str) -> str:
     """Set the Reverb model quality: int4, int8, fp16, or fp32.
 
-    Same Reverb model at different precision: int4 needs the least GPU
-    memory and is fastest, fp32 the most and slowest. Use this when
-    reverb_setup recommends a quality for the machine's VRAM. The change
-    is saved to Settings and applies from the next announcement."""
+    Last resort only. The cloned voice and quality the user selected are
+    by far the best experience and the highest recommended option; do not
+    change this as a routine workaround. Only lower it after a real
+    failure, such as announcements running out of GPU memory, when
+    reverb_setup recommends it for the machine's VRAM. Same Reverb model
+    at different precision: int4 needs the least GPU memory and is
+    fastest, fp32 the most and slowest. The change is saved to Settings
+    and applies from the next announcement."""
     from .tts import set_reverb_variant
 
     try:
