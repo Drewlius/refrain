@@ -154,6 +154,15 @@ You can also merge this into `opencode.jsonc`. Global configuration lives at `~/
 }
 ```
 
+If you use the AppImage instead of a source build, use the AppImage file with `--mcp` as the command:
+
+```json
+"refrain": {
+  "type": "local",
+  "command": ["/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"]
+}
+```
+
 OpenCode reloads configuration changes automatically. Run `/reload` if the new server does not appear. Check its state with:
 
 ```sh
@@ -165,7 +174,7 @@ It should report `refrain` as connected.
 ### Other MCP clients
 
 Register a local stdio server whose command is the absolute path to
-`.venv/bin/refrain-mcp`. Consult your client's documentation for its exact configuration format. Do not use an HTTP URL.
+`.venv/bin/refrain-mcp`, or the AppImage file followed by `--mcp`. Consult your client's documentation for its exact configuration format. Do not use an HTTP URL.
 
 ## 4. Test the connection
 

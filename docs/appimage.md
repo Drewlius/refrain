@@ -15,13 +15,16 @@ The script creates an isolated packaging environment in `build/appimage`, downlo
 ```text
 dist/Refrain-1.1.0-x86_64.AppImage
 dist/Refrain-1.1.0-x86_64.AppImage.sha256
+dist/Refrain-1.1.0-x86_64.AppImage.zsync
 ```
+
+The AppImage embeds update information for AppImageUpdate (`gh-releases-zsync` against the latest GitHub release), and the `.zsync` file is published next to it on the release.
 
 The build system and glibc version are recorded in `usr/share/refrain/build-info.txt` inside the AppImage. Build on the oldest distribution you intend to support. A binary built on a newer system may not run on older distributions.
 
 ## GitHub Actions
 
-The `AppImage` workflow runs on `ubuntu-24.04` and builds inside an `ubuntu:22.04` container, so the packaged binaries target glibc 2.35. The container's mpv package is 0.34 and lacks PipeWire audio output, so the workflow builds mpv 0.35.1 with PipeWire, PulseAudio, and ALSA support before packaging. It runs when a release is published or manually from the Actions tab with a `release_tag` input. A release builds its tag; a manual run builds the branch the workflow ran from and uploads to `release_tag`, so an existing release can be rebuilt with current fixes. Both paths build the AppImage and upload it and the checksum to the release, replacing any existing assets with the same names. The workflow uses no external actions, so it works with repository policies that restrict actions to repositories owned by the account.
+The `AppImage` workflow runs on `ubuntu-24.04` and builds inside an `ubuntu:22.04` container, so the packaged binaries target glibc 2.35. The container's mpv package is 0.34 and lacks PipeWire audio output, so the workflow builds mpv 0.35.1 with PipeWire, PulseAudio, and ALSA support before packaging. It runs when a release is published or manually from the Actions tab with a `release_tag` input. A release builds its tag; a manual run builds the branch the workflow ran from and uploads to `release_tag`, so an existing release can be rebuilt with current fixes. Both paths build the AppImage and upload it, the checksum, and the `.zsync` file to the release, replacing any existing assets with the same names. The workflow uses no external actions, so it works with repository policies that restrict actions to repositories owned by the account.
 
 The workflow fails if any packaged binary requires a glibc symbol newer than 2.35. Building on a rolling distribution such as Arch or Garuda produces an AppImage that requires that system's glibc and will not run on older distributions or on the AppImage hub.
 
