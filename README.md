@@ -88,7 +88,6 @@ You can also merge this into `opencode.jsonc`:
 "refrain": {
   "type": "local",
   "codemode": true,
-  "pool": true,
   "command": [
     "/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"
   ]
@@ -106,7 +105,6 @@ You can also merge this into `opencode.jsonc`:
         "type": "local",
         "command": ["/absolute/path/to/refrain/.venv/bin/refrain-mcp"],
         "disabled": false,
-        "pool": true,
         "codemode": false
       }
     }
