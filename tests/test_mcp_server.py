@@ -111,10 +111,15 @@ def test_mcp_startup_launches_gui_only_when_app_is_absent(monkeypatch):
     monkeypatch.setattr(mcp_server.subprocess, "Popen", FakePopen)
     monkeypatch.setenv("APPIMAGE", "/home/user/Applications/Refrain.AppImage")
 
-    def absent(name):
-        raise RuntimeError("no app")
+    checks = {"count": 0}
 
-    monkeypatch.setattr(mcp_server, "_mpris_get", absent)
+    def absent_then_running(name):
+        checks["count"] += 1
+        if checks["count"] == 1:
+            raise RuntimeError("no app")
+        return "Paused"
+
+    monkeypatch.setattr(mcp_server, "_mpris_get", absent_then_running)
     mcp_server._ensure_app_running()
     assert launched == [["/home/user/Applications/Refrain.AppImage"]]
 

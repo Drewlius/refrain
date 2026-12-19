@@ -11,6 +11,7 @@ import logging
 import os
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -341,12 +342,37 @@ def play_tracks(track_ids: list[int]) -> str:
 
 
 def _ensure_app_running():
-    """Launch the Refrain GUI if an agent starts this server without it."""
-    try:
-        _mpris_get("PlaybackStatus")
-        return
-    except Exception:
-        log.debug("Refrain GUI is not running yet", exc_info=True)
+    """Launch the Refrain GUI if an agent starts this server without it.
+
+    A client may pool several of these servers at once, so the launch is
+    serialised with a file lock and the launcher waits for the GUI to own
+    its bus name before the others re-check and stand down.
+    """
+    import fcntl
+    import time
+
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+    with ExitStack() as stack:
+        try:
+            lock = stack.enter_context(open(runtime / "refrain-gui-launch.lock", "w"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except Exception:
+            log.debug("GUI launch lock unavailable", exc_info=True)
+        try:
+            _mpris_get("PlaybackStatus")
+            return
+        except Exception:
+            log.debug("Refrain GUI is not running yet", exc_info=True)
+        _launch_gui()
+        for _ in range(20):
+            try:
+                _mpris_get("PlaybackStatus")
+                return
+            except Exception:
+                time.sleep(0.5)
+
+
+def _launch_gui():
     try:
         appimage = os.environ.get("APPIMAGE")
         if appimage:
