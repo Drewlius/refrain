@@ -345,7 +345,7 @@ def reverb_setup() -> str:
         importlib.util.find_spec("reverb_tts") is not None or (RUNTIME_DIR / ".complete").is_file()
     )
     steps = []
-    if not configured:
+    if not reference_set:
         steps.append(
             "User step, you cannot do this part: ask the user to pick a "
             "Reference clip, 3 to 10 seconds of only the target voice "
@@ -354,10 +354,12 @@ def reverb_setup() -> str:
             "you the clip path and the exact words spoken in it, save "
             "both yourself with reverb_configure."
         )
+    if not transcript_set:
         steps.append(
             "The Transcript must be the exact words spoken in that clip, "
             "word for word. Extra or missing words garble the cloned voice."
         )
+    if engine_choice() not in ("auto", "reverb"):
         steps.append(
             "Set Engine to Reverb-TTS voice clone with reverb_configure. "
             "Do not tell the user to click through Settings for anything a tool can save."
