@@ -8,6 +8,10 @@ must be running for those tools.
 
 import json
 import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
@@ -336,8 +340,36 @@ def play_tracks(track_ids: list[int]) -> str:
     return json.dumps({"queued": len(track_ids)})
 
 
+def _ensure_app_running():
+    """Launch the Refrain GUI if an agent starts this server without it."""
+    try:
+        _mpris_get("PlaybackStatus")
+        return
+    except Exception:
+        log.debug("Refrain GUI is not running yet", exc_info=True)
+    try:
+        appimage = os.environ.get("APPIMAGE")
+        if appimage:
+            command = [appimage]
+        elif getattr(sys, "frozen", False):
+            command = [sys.executable]
+        else:
+            sibling = Path(sys.executable).with_name("refrain")
+            command = [str(sibling)] if sibling.exists() else ["refrain"]
+        subprocess.Popen(
+            command,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        log.info("Launched the Refrain GUI: %s", command[0])
+    except Exception:
+        log.warning("Could not launch the Refrain GUI", exc_info=True)
+
+
 def main():
     logging.basicConfig(level=logging.WARNING)
+    _ensure_app_running()
     server.run(transport="stdio")
 
 

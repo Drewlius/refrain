@@ -101,6 +101,29 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
     ]
 
 
+def test_mcp_startup_launches_gui_only_when_app_is_absent(monkeypatch):
+    launched = []
+
+    class FakePopen:
+        def __init__(self, command, **kwargs):
+            launched.append(command)
+
+    monkeypatch.setattr(mcp_server.subprocess, "Popen", FakePopen)
+    monkeypatch.setenv("APPIMAGE", "/home/user/Applications/Refrain.AppImage")
+
+    def absent(name):
+        raise RuntimeError("no app")
+
+    monkeypatch.setattr(mcp_server, "_mpris_get", absent)
+    mcp_server._ensure_app_running()
+    assert launched == [["/home/user/Applications/Refrain.AppImage"]]
+
+    launched.clear()
+    monkeypatch.setattr(mcp_server, "_mpris_get", lambda name: "Paused")
+    mcp_server._ensure_app_running()
+    assert launched == []
+
+
 def test_blocking_wait_tool_is_not_exposed():
     assert not hasattr(mcp_server, "wait_for_track_end")
 
