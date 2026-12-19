@@ -22,11 +22,13 @@ def install_voice(directory, name):
     (directory / f"{name}.onnx.json").touch()
 
 
-def test_speakable_text_expands_stylised_spellings():
-    assert tts.speakable_text("Coming up, Wishing Well by Juice WRLD.") == (
+def test_speakable_text_uses_user_pronunciations():
+    pairs = {"WRLD": "World"}
+    assert tts.speakable_text("Coming up, Wishing Well by Juice WRLD.", pairs) == (
         "Coming up, Wishing Well by Juice World."
     )
-    assert tts.speakable_text("A normal sentence.") == "A normal sentence."
+    assert tts.speakable_text("A normal sentence.", pairs) == "A normal sentence."
+    assert tts.speakable_text("Juice WRLD.", {}) == "Juice WRLD."
 
 
 def test_normalize_wav_brings_quiet_speech_near_full_scale(tmp_path):

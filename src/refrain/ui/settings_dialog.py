@@ -157,6 +157,10 @@ class SettingsDialog(QDialog):
         )
         form.addRow("Model quality", self.variant)
 
+        self.pronunciations = QLineEdit(settings.value("tts/pronunciations", ""))
+        self.pronunciations.setPlaceholderText("Pronunciations: WRLD=World, ...")
+        form.addRow("Pronunciations", self.pronunciations)
+
         self.test_button = QPushButton("Test Voice")
         self.test_button.clicked.connect(self._test_voice)
         self.test_result = QLabel("")
@@ -223,6 +227,7 @@ class SettingsDialog(QDialog):
         self.settings.setValue("tts/reverb/reference", self.reference.text().strip())
         self.settings.setValue("tts/reverb/transcript", self.transcript.toPlainText().strip())
         self.settings.setValue("tts/reverb/variant", self.variant.currentData())
+        self.settings.setValue("tts/pronunciations", self.pronunciations.text().strip())
 
     def _verify(self):
         token = self.token.text().strip()

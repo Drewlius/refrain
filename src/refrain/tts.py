@@ -263,14 +263,29 @@ def _explicit_reverb_error(exc):
     return RuntimeError(f"Reverb-TTS failed: {detail}. Refrain did not switch to Piper.")
 
 
-# Stylised spellings that TTS engines read letter by letter.
-_PRONUNCIATIONS = {"WRLD": "World"}
+def _pronunciations():
+    """User pronunciation overrides from Settings, as {written: spoken}.
+
+    Stored in ``tts/pronunciations`` as comma or newline separated
+    ``written=spoken`` pairs, e.g. ``WRLD=World`` for stylised spellings
+    that TTS engines would otherwise read letter by letter.
+    """
+    pairs = {}
+    raw = str(_settings().value("tts/pronunciations", "") or "")
+    for part in re.split(r"[,\n]", raw):
+        if "=" in part:
+            written, spoken = part.split("=", 1)
+            if written.strip() and spoken.strip():
+                pairs[written.strip()] = spoken.strip()
+    return pairs
 
 
-def speakable_text(text):
-    """Rewrite stylised spellings the way they are actually pronounced."""
-    for written, spoken in _PRONUNCIATIONS.items():
-        text = re.sub(rf"\b{written}\b", spoken, text, flags=re.IGNORECASE)
+def speakable_text(text, pronunciations=None):
+    """Rewrite spellings using the user's pronunciation overrides."""
+    if pronunciations is None:
+        pronunciations = _pronunciations()
+    for written, spoken in pronunciations.items():
+        text = re.sub(rf"\b{re.escape(written)}\b", spoken, text, flags=re.IGNORECASE)
     return text
 
 
