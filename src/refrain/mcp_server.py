@@ -15,6 +15,7 @@ import sys
 from enum import StrEnum
 from pathlib import Path
 
+from gi.repository import Gio, GLib
 from mcp.server.mcpserver import MCPServer
 
 from .control import send_command
@@ -77,8 +78,6 @@ def _track_dicts(tracks):
 
 
 def _mpris_proxy():
-    from gi.repository import Gio
-
     return Gio.DBusProxy.new_for_bus_sync(
         Gio.BusType.SESSION,
         Gio.DBusProxyFlags.NONE,
@@ -91,16 +90,12 @@ def _mpris_proxy():
 
 
 def _mpris_call(method, *args):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     params = GLib.Variant("(s)", args) if args else None
     return proxy.call_sync(method, params, 0, 5000, None)
 
 
 def _mpris_get(name):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     result = proxy.call_sync(
         "org.freedesktop.DBus.Properties.Get",
@@ -113,8 +108,6 @@ def _mpris_get(name):
 
 
 def _mpris_set(name, type_string, value):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     proxy.call_sync(
         "org.freedesktop.DBus.Properties.Set",
