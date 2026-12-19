@@ -2,14 +2,12 @@
 
 
 # <div align=center>Refrain</div>
-![Refrain hero banner](data/refrain-hero.png)
-A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local-only DJ. Playback and voice generation run on your machine. Your music stays where it is.
+![Refrain hero banner](data/refrain-hero151.png)
+A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local DJ. The DJ Text-To-Speech engine runs on your machine.
 
 ---
 ## <div align=center>Requirements</div>
-The player needs Python 3.11+, mpv, ffmpeg, PyGObject, and PipeWire. DJ announcements are optional and additionally need an MCP compatible agent and one of the supported speech engines: `Reverb-TTS` (recommended), `Piper`, or `espeak-ng` (last-resort, robotic).
-
-Ubuntu 22.04 ships Python 3.10 and needs a newer Python before installation.
+The player needs Python 3.12+, mpv, ffmpeg, PyGObject, and PipeWire. DJ announcements are optional and need an MCP compatible agent-harness/app like opencode, codex, antigravity, etc. and one of the supported speech engines: `Reverb-TTS` (recommended), `Piper`, or `espeak-ng` (last-resort, robotic). All of which are are installed automatically and the hard parts configured for you. Minimal user setup required for Reverb-TTS engine.
 
 <details>
 <summary>Debian / Ubuntu</summary>
@@ -29,38 +27,44 @@ sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber
 
 </details>
 
+## <div align=center>Installation</div>
+
+### <div align=center>AppImage</div>
+
+- Downlaod it from the releases or this direct link [Refrain](https://github.com/Drewlius/refrain/releases/download/v1.1.0/Refrain-1.1.0-x86_64.AppImage)
+
 ---
-### <div align=center>Install / run</div>
-```sh
+
+### <div align=center>CLI</div>
+```bash
 git clone https://github.com/Drewlius/refrain.git
 cd refrain
 ./install.sh
 .venv/bin/refrain
 ```
 
-#### Optional launcher integration:
-```sh
-mkdir -p ~/.local/share/applications
-sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
-  > ~/.local/share/applications/refrain.desktop
-```
-
-The installer creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
-
-For the single-file Linux x86_64 release, Piper voice installation, first-use Reverb setup, and MCP configuration, see [AppImage packaging](docs/appimage.md).
-
-To install the speech engine choose one of or both, I recommend `--with-reverb`:
-
 ```sh
 ./install.sh --with-piper
 ./install.sh --with-reverb
 ```
 
-- you can download both at the same time with `./install.sh --with-reverb --with-piper `
-- `--with-reverb` requires manual setup and you must provide a clear audio voice clip for the voice, approx. 10s long.
+ - `--with-reverb` requires minimal manual setu. You must provide a clear audio voice clip for the voice, approx. 10s long. and a hand written transcriptoin of the words spoken in the audio file.
 - `--with-piper` downloads a default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high) (its decent enough).
 
-On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
+#### Optional launcher integration:
+```bash
+mkdir -p ~/.local/share/applications
+sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
+  > ~/.local/share/applications/refrain.desktop
+```
+
+---
+
+- On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
+- The `instal.sh` script creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
+>> To install the speech engine choose one of or both, I recommend `--with-reverb`:
+- you can download both at the same time with `./install.sh --with-reverb --with-piper ` However if hardware permits just install Reverb you will be much more pleased with that engine.
+- See [the complete DJ setup guide](docs/dj-setup.md) for furrther voice installation, agent mcp configuration, testing, and troubleshooting documentation.
 
 ---
 
@@ -68,33 +72,40 @@ On first launch, select **Add Folder** and import your music library. Files are 
 ## <div align=center> DJ mode</div>
 This is the fun part. Refrain ships a local MCP server (`refrain-mcp`). An AI agent can search your library, create playlists from your listening habits, control the queue, and speak DJ announcements with a Text-To-Speech voice.
 
-See [the complete DJ setup guide](docs/dj-setup.md) for voice installation, agent configuration, testing, and troubleshooting.
 
-The agent starts `refrain-mcp` automatically over stdio.
 
 ### MCP configuration
-An easy way to set up for OpenCode:
-- Add `--global` before the `--` to make Refrain available in every project.
+- An easy way to set up for OpenCode:
+> Depending on install method do one of the following.
 
-```sh
-opencode mcp add refrain -- /absolute/path/to/refrain/.venv/bin/refrain-mcp
+#### For the AppImage
+
+```bash
+opencode mcp add refrain --global -- /absolute/path/to/refrain.AppImage --mcp
 ```
 
-You can also merge this into `opencode.jsonc`:
-
-- for app image
-
 ```jsonc
-"refrain": {
-  "type": "local",
-  "codemode": true,
-  "command": [
-    "/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"
-  ]
+{
+  "schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "refrain": {
+        "type": "local",
+        "codemode": true,
+        "command": [
+          "/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"
+        ]
+      }
+    }
+  }
 }
 ```
 
-- for source build
+#### For a "from source" build
+
+```bash
+opencode mcp add refrain --global -- /absolute/path/to/refrain/.venv/bin/refrain-mcp
+```
 
 ```jsonc
 {
@@ -112,8 +123,8 @@ You can also merge this into `opencode.jsonc`:
 }
 ```
 
-- to reload OpenCode configuration Run `/reload` from within opencode, or `opencode reload` from a terminal. Then check `opencode mcp list`, or `/mcp` from within opencode, for connection status. You should see refrain in that list if setup properly.
-- You will need to manually edit the MCP configuration if you have a non-OpenCode agent. Register the same executable as a local mcp server. 
+- to reload OpenCode configuration Run `/reload` from within opencode, or `opencode reload` from a terminal. Then check `opencode mcp list`, or `/mcp` from within opencode, for connection status. You should see refrain in the MCP list if setup properly.
+- You will need to manually edit the MCP configuration if you are not using OpenCode. Most apps use a similar MCP format.
 - As long as your agent can have local mcp servers configured you should be able to get it to work.
 
 ---
@@ -142,14 +153,6 @@ play_history           playback_control       play_playlist
 play_tracks            playback_status        announce
 queue_announcement     clear_announcements
 ```
-
-#### Notes
-- `app_status` checks whether Refrain is running and ready for commands. `play_playlist` and `play_tracks` replace the queue. `playback_control` with `PlayPause` toggles playback.
-- `queue_announcement` starts synthesis on submission and stores the WAV. The first song waits for its announcement. Submissions share one isolated worker, which exits after 15 idle seconds and releases its VRAM. Sequential transitions ramp music down to 25 percent, speak, then ramp the next track back up.
-- `clear_announcements` cancels waiting announcements for one track or the whole queue. The native queue is in-memory and clears when Refrain exits.
-- `announce` speaks a one-off interruption immediately.
-- All announcements use the volume ramp automatically. Each queued announcement is limited to 500 characters.
-
 ---
 ## <div align=center>Features</div>
 
@@ -177,7 +180,7 @@ Import folders without copying anything. The SQLite database links to your files
 **Theme** can follow your desktop light/dark theme, or you can choose one of the themes listed below:
 - `Refrain Dark`, `Refrain Light`, `Catppuccin Mocha`, or `Nord`.
 
-### Optional ListenBrainz scrobbling
+### Optional ListenBrainz scrobblingMIT license
 **ListenBrainz Scrobbling** can be enabled in Settings with a token from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits what's playing-now and completed listens after half the track or 4 minutes, whichever comes first. This is off by default.
 
 ---
