@@ -1,21 +1,13 @@
-"""MCP server: let an AI search the library, build playlists, and control playback.
-
-Run with ``refrain-mcp`` (stdio transport). Library and playlist operations
-share Refrain's SQLite database and notify the running app through its local
-control socket. Playback control goes through MPRIS D-Bus. Starting the
-server launches the desktop app if it is not already running.
-"""
-
 import importlib.util
 import json
 import logging
 import os
 import subprocess
 import sys
-from contextlib import ExitStack
 from enum import StrEnum
 from pathlib import Path
 
+from gi.repository import Gio, GLib
 from mcp.server.mcpserver import MCPServer
 
 from .control import send_command
@@ -31,32 +23,25 @@ server = MCPServer(
         "edit playlists (the app picks up changes automatically), and control "
         "playback of the running app. Use app_status to check app readiness. "
         "Start playlists with play_playlist or tracks with play_tracks. Use "
-        "play_or_pause to toggle playback. For song introductions or track "
+        "`playback_control` with `PlayPause` to toggle playback. For song introductions or track "
         "commentary, use queue_announcement before playback; it is non-blocking "
-        "and fires at track start. Use announce for an immediate interruption."
+        "and fires at each track start per track. Use announce for an "
+        "immediate interruption."
     ),
 )
 
 
-class PlaybackAction(StrEnum):
-    """Playback actions exposed to MCP clients. These are not MPRIS method
-    names. ``playback_control`` maps each action to the MPRIS method that
-    implements it."""
+class PlaybackMethod(StrEnum):
+    """MPRIS player methods exposed to MCP clients."""
 
-    PLAY_OR_PAUSE = "play_or_pause"
-    NEXT_TRACK = "next_track"
-    PREVIOUS_TRACK = "previous_track"
-    STOP_TRACK = "stop_track"
+    PLAY_PAUSE = "PlayPause"
+    NEXT = "Next"
+    PREVIOUS = "Previous"
+    STOP = "Stop"
 
-
-_MPRIS_METHOD_BY_ACTION = {
-    PlaybackAction.PLAY_OR_PAUSE: "PlayPause",
-    PlaybackAction.NEXT_TRACK: "Next",
-    PlaybackAction.PREVIOUS_TRACK: "Previous",
-    PlaybackAction.STOP_TRACK: "Stop",
-}
 
 _library = None
+_mpris = None
 
 
 def _lib():
@@ -87,30 +72,27 @@ def _track_dicts(tracks):
 
 
 def _mpris_proxy():
-    from gi.repository import Gio
-
-    return Gio.DBusProxy.new_for_bus_sync(
-        Gio.BusType.SESSION,
-        Gio.DBusProxyFlags.NONE,
-        None,
-        "org.mpris.MediaPlayer2.refrain",
-        "/org/mpris/MediaPlayer2",
-        "org.mpris.MediaPlayer2.Player",
-        None,
-    )
+    global _mpris
+    if _mpris is None:
+        _mpris = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION,
+            Gio.DBusProxyFlags.NONE,
+            None,
+            "org.mpris.MediaPlayer2.refrain",
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+            None,
+        )
+    return _mpris
 
 
 def _mpris_call(method, *args):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     params = GLib.Variant("(s)", args) if args else None
     return proxy.call_sync(method, params, 0, 5000, None)
 
 
 def _mpris_get(name):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     result = proxy.call_sync(
         "org.freedesktop.DBus.Properties.Get",
@@ -123,8 +105,6 @@ def _mpris_get(name):
 
 
 def _mpris_set(name, type_string, value):
-    from gi.repository import GLib
-
     proxy = _mpris_proxy()
     proxy.call_sync(
         "org.freedesktop.DBus.Properties.Set",
@@ -146,7 +126,6 @@ def _control(command):
 
 
 def _control_result(command, result):
-    """Return a control command's error JSON, or the given success JSON."""
     error = _control(command)
     if error:
         return json.dumps(error)
@@ -154,11 +133,6 @@ def _control_result(command, result):
 
 
 def _notify_playlists_changed():
-    """Tell the running app that playlists changed.
-
-    Playlist tools still work when the app is closed. In that case there
-    is no socket and nothing to tell. Log any other failure.
-    """
     try:
         send_command({"action": "refresh_playlists"})
     except (ConnectionRefusedError, FileNotFoundError):
@@ -230,14 +204,12 @@ def delete_playlist(playlist_id: int) -> str:
 
 @server.tool()
 def top_tracks(limit: int = 25) -> str:
-    """Most-played tracks with play counts and last-played timestamps.
-    Great for building playlists around the user's proven favorites."""
+    """Most-played tracks with play counts and last-played timestamps."""
     rows = _lib().top_tracks(limit)
     return json.dumps(
         [
             dict(
                 _track_dict(row["track"], row["play_count"]),
-                play_count=row["play_count"],
                 last_played=row["last_played"],
             )
             for row in rows
@@ -249,21 +221,29 @@ def top_tracks(limit: int = 25) -> str:
 def play_history(limit: int = 50) -> str:
     """Most recent qualified listens (half the track or 4 minutes), newest first."""
     rows = _lib().recent_plays(limit)
-    tracks = _track_dicts(row["track"] for row in rows)
-    return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
+    counts = _lib().play_counts()
+    return json.dumps(
+        [
+            dict(
+                _track_dict(row["track"], counts.get(row["track"].id, (0, 0))[0]),
+                played_at=row["played_at"],
+            )
+            for row in rows
+        ]
+    )
 
 
 # ---------------------------------------------------------------------- playback
 
 
 @server.tool()
-def playback_control(action: PlaybackAction) -> str:
-    """Actions: play_or_pause, next_track, previous_track, stop_track."""
+def playback_control(method: PlaybackMethod) -> str:
+    """Methods: PlayPause, Next, Previous, Stop."""
     try:
-        _mpris_call(_MPRIS_METHOD_BY_ACTION[action])
+        _mpris_call(method.value)
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
-    return json.dumps({"ok": action.value})
+    return json.dumps({"ok": method.value})
 
 
 @server.tool()
@@ -300,7 +280,6 @@ def announce(text: str) -> str:
 @server.tool()
 def reverb_setup() -> str:
     """Report the Reverb setup state and the next steps.
-
     Call this after an announcement error, after the user reports a
     problem, or before Reverb is set up. This tool does not change settings."""
     from .runtime import RUNTIME_DIR
@@ -386,7 +365,6 @@ def reverb_configure(
     transcript: str | None = None,
 ) -> str:
     """Save DJ voice settings.
-
     Give only the values to change.
     Use this to save what the user gave you or asked you to change.
     Use this to save the starting quality when reverb_setup says no quality is saved.
@@ -477,42 +455,8 @@ def play_tracks(track_ids: list[int]) -> str:
     )
 
 
-def _ensure_app_running():
-    """Start the Refrain GUI if it is not running.
-
-    A client may start several MCP servers at once. A file lock lets only
-    the first server start the GUI. It waits until the GUI answers on
-    D-Bus. The other servers then see that the GUI is running.
-    """
-    import fcntl
-    import time
-
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
-    with ExitStack() as stack:
-        try:
-            lock = stack.enter_context(open(runtime / "refrain-gui-launch.lock", "w"))
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        except Exception:
-            log.debug("GUI launch lock unavailable", exc_info=True)
-        try:
-            _mpris_get("PlaybackStatus")
-            return
-        except Exception:
-            log.debug("Refrain GUI is not running yet", exc_info=True)
-        _launch_gui()
-        for _ in range(20):
-            try:
-                _mpris_get("PlaybackStatus")
-                return
-            except Exception:
-                time.sleep(0.5)
-
-
 def _launch_gui():
     try:
-        # The AppImage runtime sets APPIMAGE for every process it starts.
-        # This server was started as "<file>.AppImage --mcp", so APPIMAGE
-        # holds the path to that file. Downloading the file does not set it.
         appimage = os.environ.get("APPIMAGE")
         if appimage:
             command = [appimage]
@@ -532,11 +476,20 @@ def _launch_gui():
         log.warning("Could not launch the Refrain GUI", exc_info=True)
 
 
+def _is_running():
+    try:
+        _mpris_get("PlaybackStatus")
+        return True
+    except Exception:
+        return False
+
+
 def main():
     logging.basicConfig(level=logging.WARNING)
-    _ensure_app_running()
+    if not _is_running():
+        _launch_gui()
     server.run(transport="stdio")
 
 
 if __name__ == "__main__":
-    main()
+    main()   
