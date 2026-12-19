@@ -160,6 +160,36 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["variant"] == "fp32"
 
 
+def test_reverb_setup_recommends_int4_without_gpu(monkeypatch):
+    from refrain import tts
+
+    monkeypatch.setattr(tts, "engine_choice", lambda: "reverb")
+    monkeypatch.setattr(
+        tts,
+        "reverb_config",
+        lambda: {
+            "reference": "/tmp/ref.wav",
+            "transcript": "Exact words.",
+            "language": "en",
+            "variant": "fp32",
+        },
+    )
+    monkeypatch.setattr(
+        mcp_server,
+        "_system_report",
+        lambda: {
+            "gpu": None,
+            "vram_gb": 0.0,
+            "ram_gb": 8.0,
+            "disk_free_gb": 100.0,
+            "recommended_variant": "int4",
+        },
+    )
+    result = json.loads(mcp_server.reverb_setup())
+    assert result["system"]["recommended_variant"] == "int4"
+    assert any("CPU" in step for step in result["steps"])
+
+
 def test_blocking_wait_tool_is_not_exposed():
     assert not hasattr(mcp_server, "wait_for_track_end")
 

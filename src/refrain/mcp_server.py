@@ -271,6 +271,57 @@ def announce(text: str) -> str:
     return json.dumps({"announced": text, "engine": engine, "duration_s": duration})
 
 
+def _system_report():
+    """Hardware facts that decide whether Reverb will run well here."""
+    import shutil
+
+    gpu = None
+    vram_gb = 0.0
+    try:
+        output = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
+        name, memory = output.splitlines()[0].split(",")
+        gpu = name.strip()
+        vram_gb = round(int(memory.strip()) / 1024, 1)
+    except Exception:
+        log.debug("nvidia-smi unavailable", exc_info=True)
+    ram_gb = 0.0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                ram_gb = round(int(line.split()[1]) / 1024 / 1024, 1)
+                break
+    except Exception:
+        log.debug("could not read /proc/meminfo", exc_info=True)
+    disk_free_gb = round(shutil.disk_usage(Path.home()).free / 1024**3, 1)
+    if not gpu:
+        recommended = "int4"
+    elif vram_gb >= 24:
+        recommended = "fp32"
+    elif vram_gb >= 12:
+        recommended = "fp16"
+    elif vram_gb >= 8:
+        recommended = "int8"
+    else:
+        recommended = "int4"
+    return {
+        "gpu": gpu,
+        "vram_gb": vram_gb,
+        "ram_gb": ram_gb,
+        "disk_free_gb": disk_free_gb,
+        "recommended_variant": recommended,
+    }
+
+
 @server.tool()
 def reverb_setup() -> str:
     """Reverb-TTS setup status and step-by-step setup guidance.
@@ -309,6 +360,27 @@ def reverb_setup() -> str:
             "GB) and the model weights. Keep Refrain open on a good "
             "connection and expect it to take a while. It happens once."
         )
+    system = _system_report()
+    if not system["gpu"]:
+        steps.append(
+            "No NVIDIA GPU was detected. Reverb will run on the CPU, which "
+            "works but is slow. Use the int4 model quality in Settings for "
+            "the least slow result, and expect announcements to take a "
+            "while to generate."
+        )
+    elif config["variant"] in ("fp32", "fp16") and system["vram_gb"] < 12:
+        steps.append(
+            f"This GPU has {system['vram_gb']} GB of VRAM, which is tight "
+            f"for the {config['variant']} model quality. If announcements "
+            "run out of GPU memory, switch Model quality to "
+            f"{system['recommended_variant']} in Settings."
+        )
+    if system["disk_free_gb"] < 15:
+        steps.append(
+            f"Only {system['disk_free_gb']} GB of disk space is free. The "
+            "Reverb runtime and model need several GB; free up space "
+            "before the first announcement or the download will fail."
+        )
     steps.append(
         "Then call announce with a short test sentence. An explicitly "
         "selected Reverb engine reports its real error and never silently "
@@ -324,6 +396,7 @@ def reverb_setup() -> str:
             "variant": config["variant"],
             "runtime_installed": runtime_installed,
             "ready_to_test": configured,
+            "system": system,
             "steps": steps,
         }
     )
