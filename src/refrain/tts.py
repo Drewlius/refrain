@@ -57,6 +57,21 @@ def reverb_configured():
     return bool(config["reference"] and config["transcript"].strip())
 
 
+REVERB_VARIANTS = ("int4", "int8", "fp16", "fp32")
+
+
+def set_reverb_variant(variant):
+    """Persist the Reverb model quality. Takes effect at the next synthesis."""
+    if variant not in REVERB_VARIANTS:
+        raise ValueError(
+            f"Unknown Reverb model quality: {variant}. Valid: {', '.join(REVERB_VARIANTS)}"
+        )
+    settings = _settings()
+    settings.setValue("tts/reverb/variant", variant)
+    settings.sync()
+    return variant
+
+
 # ---------------------------------------------------------------------- piper
 
 

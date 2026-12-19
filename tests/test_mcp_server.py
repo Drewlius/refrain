@@ -190,6 +190,24 @@ def test_reverb_setup_recommends_int4_without_gpu(monkeypatch):
     assert any("CPU" in step for step in result["steps"])
 
 
+def test_reverb_configure_sets_quality_and_rejects_unknown(monkeypatch):
+    from refrain import tts
+
+    saved = []
+    monkeypatch.setattr(tts, "set_reverb_variant", saved.append)
+    assert json.loads(mcp_server.reverb_configure("int4")) == {
+        "variant": "int4",
+        "applies": "next announcement",
+    }
+    assert saved == ["int4"]
+
+    def reject(variant):
+        raise ValueError("Unknown Reverb model quality: bogus. Valid: int4, int8, fp16, fp32")
+
+    monkeypatch.setattr(tts, "set_reverb_variant", reject)
+    assert "error" in json.loads(mcp_server.reverb_configure("bogus"))
+
+
 def test_blocking_wait_tool_is_not_exposed():
     assert not hasattr(mcp_server, "wait_for_track_end")
 

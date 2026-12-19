@@ -373,9 +373,9 @@ def reverb_setup() -> str:
         steps.append(
             f"This GPU has {system['vram_gb']} GB of VRAM, which is tight "
             f"for the {config['variant']} Model quality. If announcements "
-            "run out of GPU memory, switch Model quality to "
-            f"{system['recommended_quality']} in Settings. That is the "
-            "same Reverb model at lower precision, not a different engine."
+            "run out of GPU memory, call reverb_configure with "
+            f"{system['recommended_quality']}. That is the same Reverb "
+            "model at lower precision, not a different engine."
         )
     if system["disk_free_gb"] < 15:
         steps.append(
@@ -402,6 +402,23 @@ def reverb_setup() -> str:
             "steps": steps,
         }
     )
+
+
+@server.tool()
+def reverb_configure(variant: str) -> str:
+    """Set the Reverb model quality: int4, int8, fp16, or fp32.
+
+    Same Reverb model at different precision: int4 needs the least GPU
+    memory and is fastest, fp32 the most and slowest. Use this when
+    reverb_setup recommends a quality for the machine's VRAM. The change
+    is saved to Settings and applies from the next announcement."""
+    from .tts import set_reverb_variant
+
+    try:
+        set_reverb_variant(variant)
+    except ValueError as exc:
+        return json.dumps({"error": str(exc)})
+    return json.dumps({"variant": variant, "applies": "next announcement"})
 
 
 @server.tool()
