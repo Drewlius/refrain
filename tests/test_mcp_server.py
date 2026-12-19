@@ -148,6 +148,18 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     from refrain import tts
 
     monkeypatch.setattr(tts, "engine_choice", lambda: "auto")
+    monkeypatch.setattr(tts, "reverb_quality_configured", lambda: False)
+    monkeypatch.setattr(
+        mcp_server,
+        "system_report",
+        lambda: {
+            "gpu": "Test GPU",
+            "vram_gb": 16.0,
+            "ram_gb": 32.0,
+            "disk_free_gb": 100.0,
+            "recommended_quality": "fp32",
+        },
+    )
     monkeypatch.setattr(
         tts,
         "reverb_config",
@@ -156,8 +168,10 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     result = json.loads(mcp_server.reverb_setup())
     assert result["configured"] is False
     assert result["reference_set"] is False
+    assert result["quality_configured"] is False
     assert result["ready_to_test"] is False
     assert any("Transcript" in step for step in result["steps"])
+    assert any("starting quality" in step for step in result["steps"])
 
     monkeypatch.setattr(
         tts,
@@ -169,16 +183,20 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
             "variant": "fp32",
         },
     )
+    monkeypatch.setattr(tts, "reverb_quality_configured", lambda: True)
     result = json.loads(mcp_server.reverb_setup())
     assert result["configured"] is True
+    assert result["quality_configured"] is True
     assert result["ready_to_test"] is True
     assert result["variant"] == "fp32"
+    assert not any("starting quality" in step for step in result["steps"])
 
 
 def test_reverb_setup_recommends_int8_without_gpu(monkeypatch):
     from refrain import tts
 
     monkeypatch.setattr(tts, "engine_choice", lambda: "reverb")
+    monkeypatch.setattr(tts, "reverb_quality_configured", lambda: True)
     monkeypatch.setattr(
         tts,
         "reverb_config",

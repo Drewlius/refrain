@@ -40,10 +40,9 @@ server = MCPServer(
         "The cloned voice the user selected in Reverb is by far the best "
         "experience and the highest recommended option. If the user gives "
         "you a reference clip and its exact transcript, save them with "
-        "reverb_configure. Do not change the user's chosen engine or model "
-        "quality on your own initiative. A recommended_quality from "
-        "reverb_setup is only a fallback after an actual failure, such as "
-        "running out of GPU memory."
+        "reverb_configure. If reverb_setup says no model quality has been "
+        "saved, save its recommended_quality as the starting quality. If "
+        "the user has already saved a quality, do not change it."
     ),
 )
 
@@ -320,12 +319,13 @@ def reverb_setup() -> str:
     an announcement problem, or Reverb has never been configured. It changes
     nothing; it reports what is missing and the exact steps to finish setup."""
     from .runtime import RUNTIME_DIR
-    from .tts import engine_choice, reverb_config
+    from .tts import engine_choice, reverb_config, reverb_quality_configured
 
     config = reverb_config()
     reference_set = bool(config["reference"])
     transcript_set = bool(config["transcript"].strip())
     configured = reference_set and transcript_set
+    quality_configured = reverb_quality_configured()
     runtime_installed = (
         importlib.util.find_spec("reverb_tts") is not None or (RUNTIME_DIR / ".complete").is_file()
     )
@@ -356,27 +356,18 @@ def reverb_setup() -> str:
             "close Refrain until that finishes, or the download stops."
         )
     system = system_report()
+    if not quality_configured:
+        steps.append(
+            "No model quality has been saved. Save the system report's "
+            f"recommended_quality ({system['recommended_quality']}) with "
+            "reverb_configure as the starting quality."
+        )
     if not system["gpu"]:
         steps.append(
             "No GPU was detected. Reverb still runs, on the CPU, "
             "which works but is slow, so expect announcements to take a "
             "while to generate. Keep the user's cloned voice and chosen "
-            "quality: that is by far the best experience. Only as a last "
-            "resort, if CPU generation is unusably slow, reverb_configure "
-            f"can lower the Model quality to {system['recommended_quality']}, "
-            "which is the same Reverb model at lower precision, not a "
-            "different engine."
-        )
-    elif config["variant"] in ("fp32", "fp16") and system["vram_gb"] < 12:
-        steps.append(
-            f"This GPU has {system['vram_gb']} GB of VRAM, which is tight "
-            f"for the {config['variant']} Model quality. Keep the user's "
-            "chosen quality if it works: their cloned voice at their "
-            "setting is by far the best experience. Only as a last "
-            "resort, after announcements actually run out of GPU memory, "
-            f"call reverb_configure with {system['recommended_quality']}. "
-            "That is the same Reverb model at lower precision, not a "
-            "different engine."
+            "quality: that is by far the best experience."
         )
     if system["disk_free_gb"] < 15:
         steps.append(
@@ -397,6 +388,7 @@ def reverb_setup() -> str:
             "reference_set": reference_set,
             "transcript_set": transcript_set,
             "variant": config["variant"],
+            "quality_configured": quality_configured,
             "runtime_installed": runtime_installed,
             "ready_to_test": configured,
             "system": system,
@@ -416,10 +408,10 @@ def reverb_configure(
 
     Give only the values to change. Saving a setup the user asked for,
     including a reference clip path and its exact transcript, is a normal
-    configuration path. Do not override an existing user selection on your
-    own initiative. In particular, only change an existing quality after
-    an actual failure, such as running out of GPU memory. Quality is int4,
-    int8, fp16, or fp32. Changes apply from the next announcement."""
+    configuration path. You may save a starting quality when reverb_setup
+    says none has been saved. Do not override a quality the user has
+    already saved. Quality is int4, int8, fp16, or fp32. Changes apply
+    from the next announcement."""
     from .tts import set_reverb_settings
 
     try:

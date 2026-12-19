@@ -57,6 +57,11 @@ def reverb_configured():
     return bool(config["reference"] and config["transcript"].strip())
 
 
+def reverb_quality_configured():
+    """Whether a model quality is explicitly saved, rather than defaulted."""
+    return _settings().contains("tts/reverb/variant")
+
+
 REVERB_VARIANTS = ("int4", "int8", "fp16", "fp32")
 TTS_ENGINES = ("auto", "reverb", "piper", "espeak")
 
