@@ -33,7 +33,7 @@ server = MCPServer(
         "Use play_playlist to start a playlist. "
         "Use play_tracks to start tracks. "
         "Use playback_control to pause, resume, move to the next or previous track, or stop playback. "
-        "Use queue_announcement to add an introduction for a track. Call it before starting playback. The call returns after the announcement is queued. "
+        "Use queue_announcement to put a DJ announcement between songs. Queue one for each track before starting playback. The call returns after the announcements are queued. "
         "Use announce to speak now. "
         "You cannot hear audio. Do not guess how an announcement sounded. "
         "If an announcement tool returns an error, tell the user the exact error. "
@@ -415,9 +415,11 @@ def reverb_configure(
 
 @server.tool()
 def queue_announcement(text: str, track_id: int) -> str:
-    """Queue an introduction for a track.
+    """Queue a DJ announcement for a track.
 
-    Call this before the track plays. The call returns after the
+    Refrain plays it between the previous song and this track. For the
+    first track, it plays before the track starts. Queue one for each
+    track before starting playback. The call returns after the
     announcement is queued. Each announcement plays once.
     Use clear_announcements to cancel it."""
     if not text.strip():
