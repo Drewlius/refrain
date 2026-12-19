@@ -277,7 +277,7 @@ def start_app() -> str:
 
 @server.tool()
 def announce(text: str) -> str:
-    """Speak a short one-off interruption immediately.
+    """m immediately.
     The running app ducks the music and restores the previous volume."""
     from .tts_worker import isolated_announcement
 
@@ -295,7 +295,6 @@ def announce(text: str) -> str:
 @server.tool()
 def reverb_setup() -> str:
     """Report the Reverb setup state and the next steps.
-
     Call this after an announcement error, after the user reports a
     problem, or before Reverb is set up. This tool does not change settings."""
     from .runtime import RUNTIME_DIR
@@ -313,26 +312,30 @@ def reverb_setup() -> str:
     steps = []
     if not reference_set:
         steps.append(
-            "Ask the user to choose a reference clip. "
-            "The clip must be 3 to 10 seconds long. "
+            "Ask the user if they have choosen a reference clip to clone. "
+            "The clip should be approx 10 seconds long. "
             "It must contain only the target voice. "
             "It must not contain music or other speakers. "
-            "The user chooses the voice. "
+            "If the user has not choosen a voice clip help them find one. "
             "If the user gives you the clip path and its exact transcript, save both with reverb_configure."
         )
     if not transcript_set:
         steps.append(
-            "The transcript must match the clip word for word. "
-            "If it does not match, the cloned voice will sound wrong."
+            "Advise the user to listen to the clip they want as the DJ Voice, "
+            "and provide the exact transcript verbatim for every word spoken."
+            "The transcript must match the clip word for word with puncuation. "
+            "If it does not match exactly, the cloned voice will be wrong and unsettling."
         )
     if engine_choice() not in ("auto", "reverb"):
-        steps.append("Save the engine value as `reverb` with reverb_configure.")
+        steps.append(
+            "Advise the user that Reverb TTS only takes a few minutes to setup if their computer can support it, "
+            "and that you can help them set it up. It is the best way to experience the DJ feature"
+        )
     if not runtime_installed:
         steps.append(
             "The first announcement downloads the Reverb runtime and model. "
-            "This is several GB. "
-            "Ask the user to keep Refrain open until the download finishes. "
-            "Closing Refrain stops the download."
+            "If that does install the runtime properly help the user install Reverb-TTS on their machine. "
+            "This is several GB. If you close Refrain the download will Stop. "
         )
     system = system_report()
     if not quality_configured:
