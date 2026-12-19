@@ -241,16 +241,16 @@ def play_history(limit: int = 50) -> str:
 @server.tool()
 def playback_control(action: str) -> str:
     """Actions: play_or_pause, next_track, previous_track, stop_track."""
-    methods = {
+    methods_by_action = {
         "play_or_pause": "PlayPause",
         "next_track": "Next",
         "previous_track": "Previous",
         "stop_track": "Stop",
     }
-    if action not in methods:
-        return json.dumps({"error": f"unknown action {action!r}", "valid": list(methods)})
+    if action not in methods_by_action:
+        return json.dumps({"error": f"unknown action {action!r}", "valid": list(methods_by_action)})
     try:
-        _mpris_call(methods[action])
+        _mpris_call(methods_by_action[action])
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
     return json.dumps({"ok": action})
