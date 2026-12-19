@@ -60,6 +60,13 @@ class PlaybackAction(StrEnum):
     STOP_TRACK = "stop_track"
 
 
+_MPRIS_METHOD_BY_ACTION = {
+    PlaybackAction.PLAY_OR_PAUSE: "PlayPause",
+    PlaybackAction.NEXT_TRACK: "Next",
+    PlaybackAction.PREVIOUS_TRACK: "Previous",
+    PlaybackAction.STOP_TRACK: "Stop",
+}
+
 _library = None
 
 
@@ -261,22 +268,7 @@ def playback_control(action: PlaybackAction) -> str:
     a differently named method on the MPRIS player interface.
     """
     try:
-        action = PlaybackAction(action)
-    except ValueError:
-        return json.dumps(
-            {
-                "error": f"unknown action {action!r}",
-                "valid": [item.value for item in PlaybackAction],
-            }
-        )
-    methods_by_action = {
-        PlaybackAction.PLAY_OR_PAUSE: "PlayPause",
-        PlaybackAction.NEXT_TRACK: "Next",
-        PlaybackAction.PREVIOUS_TRACK: "Previous",
-        PlaybackAction.STOP_TRACK: "Stop",
-    }
-    try:
-        _mpris_call(methods_by_action[action])
+        _mpris_call(_MPRIS_METHOD_BY_ACTION[action])
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})
     return json.dumps({"ok": action.value})

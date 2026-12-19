@@ -4,6 +4,8 @@ import json
 import logging
 from types import SimpleNamespace
 
+import pytest
+
 from refrain import mcp_server, tts_worker
 
 
@@ -236,16 +238,15 @@ def test_playback_control_uses_explicit_actions(monkeypatch):
     calls = []
     monkeypatch.setattr(mcp_server, "_mpris_call", lambda method: calls.append(method))
 
-    assert json.loads(mcp_server.playback_control("play_or_pause")) == {"ok": "play_or_pause"}
-    assert json.loads(mcp_server.playback_control("next_track")) == {"ok": "next_track"}
+    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackAction.PLAY_OR_PAUSE)) == {
+        "ok": "play_or_pause"
+    }
+    assert json.loads(mcp_server.playback_control(mcp_server.PlaybackAction.NEXT_TRACK)) == {
+        "ok": "next_track"
+    }
     assert calls == ["PlayPause", "Next"]
-    invalid = json.loads(mcp_server.playback_control("play"))
-    assert invalid["valid"] == [
-        "play_or_pause",
-        "next_track",
-        "previous_track",
-        "stop_track",
-    ]
+    with pytest.raises(ValueError):
+        mcp_server.PlaybackAction("play")
 
 
 def test_app_status_checks_mpris_and_control(monkeypatch):
