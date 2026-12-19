@@ -146,10 +146,10 @@ class SettingsDialog(QDialog):
 
         self.variant = QComboBox()
         for label, value in [
-            ("int4 — Fast", "int4"),
-            ("int8 — Normal", "int8"),
-            ("fp16 — Slow", "fp16"),
-            ("fp32 — Slowest", "fp32"),
+            ("int4 - Fast", "int4"),
+            ("int8 - Normal", "int8"),
+            ("fp16 - Slow", "fp16"),
+            ("fp32 - Slowest", "fp32"),
         ]:
             self.variant.addItem(label, value)
         self.variant.setCurrentIndex(
