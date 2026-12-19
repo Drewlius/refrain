@@ -275,7 +275,7 @@ class MainWindow(QMainWindow):
         self._nav_group = QButtonGroup(self)
         self._nav_group.setExclusive(True)
         for key, label in [
-            ("tracks", "All Music"),
+            ("tracks", "Tracks"),
             ("albums", "Albums"),
             ("artists", "Artists"),
             ("recent", "Recent Plays"),

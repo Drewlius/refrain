@@ -2,7 +2,7 @@
 
 import threading
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -66,7 +66,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
 
     def _build_background_group(self):
-        group = QGroupBox("All Music background")
+        group = QGroupBox("All Tracks Background")
+        group.setAlignment(Qt.AlignmentFlag.AlignCenter)
         form = QFormLayout(group)
         self.background_enabled = QCheckBox("Show current album art behind tracks")
         self.background_enabled.setChecked(
@@ -97,6 +98,7 @@ class SettingsDialog(QDialog):
     def _build_voice_group(self):
         settings = self.settings
         group = QGroupBox("DJ Voice (announcements)")
+        group.setAlignment(Qt.AlignmentFlag.AlignCenter)
         form = QFormLayout(group)
         self.voice_form = form
 
