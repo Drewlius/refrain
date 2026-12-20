@@ -22,7 +22,6 @@ class DummyWindow:
         self._pending_announcements = {}
         self._ready_announcements = {}
         self._synthesis_backlog = []
-        self._synthesis_active = False
         self._synthesis_process = None
         self._synthesis_jobs = None
         self._synthesis_results = None

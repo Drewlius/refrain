@@ -27,7 +27,7 @@ RUNTIME_DIR = (
 )
 
 
-def _report(status, message):
+def report_status(status, message):
     if status is not None:
         status(message)
 
@@ -51,7 +51,7 @@ def prepare_reverb(status=None):
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not (RUNTIME_DIR / ".complete").is_file():
-            _report(
+            report_status(
                 status, "Downloading the Reverb GPU runtime. This is several GB and happens once…"
             )
             temporary = Path(tempfile.mkdtemp(prefix=".reverb-runtime-", dir=RUNTIME_DIR.parent))
@@ -77,7 +77,7 @@ def prepare_reverb(status=None):
             except Exception:
                 shutil.rmtree(temporary, ignore_errors=True)
                 raise
-        _report(status, "Reverb GPU runtime ready")
+        report_status(status, "Reverb GPU runtime ready")
 
     runtime = str(RUNTIME_DIR)
     if runtime not in sys.path:

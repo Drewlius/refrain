@@ -215,7 +215,6 @@ class MainWindow(QMainWindow):
         self._pending_announcements = {}
         self._ready_announcements = {}
         self._synthesis_backlog = []
-        self._synthesis_active = False
         self._synthesis_process = None
         self._synthesis_jobs = None
         self._synthesis_results = None
@@ -1082,7 +1081,6 @@ class MainWindow(QMainWindow):
         writer.close()
         for queued in self._synthesis_backlog:
             self._synthesis_jobs.put(queued)
-        self._synthesis_active = True
         self._synthesis_notifier = QSocketNotifier(
             self._synthesis_results.fileno(),
             QSocketNotifier.Read,
@@ -1151,7 +1149,6 @@ class MainWindow(QMainWindow):
         self._synthesis_results = None
         self._synthesis_jobs = None
         self._synthesis_process = None
-        self._synthesis_active = False
         release_reverb()
 
     def _trigger_queued_announcements(self, track):

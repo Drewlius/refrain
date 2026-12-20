@@ -29,7 +29,6 @@ class Player:
     def __init__(self, on_event=None, audio_output="pipewire"):
         self.on_event = on_event
         self._path = None
-        self._ended = False
         self._eq = (0.0, [0.0] * 10)
         # Qt resets the locale on QApplication startup; set it again right
         # before creating the mpv handle.
@@ -82,7 +81,6 @@ class Player:
     def play(self, path):
         path = str(path)
         self._path = path
-        self._ended = False
         try:
             self._mpv.command("loadfile", path, "replace")
             self._mpv.pause = False

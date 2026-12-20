@@ -19,6 +19,8 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .runtime import report_status
+
 log = logging.getLogger(__name__)
 
 VOICES_DIR = (
@@ -64,11 +66,6 @@ def reverb_quality_configured():
 
 REVERB_VARIANTS = ("int4", "int8", "fp16", "fp32")
 TTS_ENGINES = ("auto", "reverb", "piper", "espeak")
-
-
-def set_reverb_variant(variant):
-    """Persist the Reverb model quality. Takes effect at the next synthesis."""
-    return set_reverb_settings(variant=variant)["variant"]
 
 
 def set_reverb_settings(variant=None, engine=None, reference=None, transcript=None):
@@ -172,11 +169,6 @@ _reverb_voice_key = None
 _reverb_lock = threading.RLock()
 
 
-def _report_status(callback, message):
-    if callback is not None:
-        callback(message)
-
-
 def _reverb_snapshot(repository, revision, patterns, description, status):
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import LocalEntryNotFoundError
@@ -185,7 +177,7 @@ def _reverb_snapshot(repository, revision, patterns, description, status):
     try:
         return snapshot_download(repository, **options, local_files_only=True)
     except LocalEntryNotFoundError:
-        _report_status(status, f"Downloading {description}…")
+        report_status(status, f"Downloading {description}…")
         return snapshot_download(repository, **options)
 
 
@@ -211,7 +203,7 @@ def _load_reverb(status=None):
     codec_path = _reverb_snapshot(CODEC, CODEC_REVISION, None, "Reverb-TTS audio codec", status)
     if _reverb_tts is not None:
         release_reverb()
-    _report_status(status, "Loading Reverb-TTS model…")
+    report_status(status, "Loading Reverb-TTS model…")
     log.info("Loading Reverb-TTS weights (%s)", variant)
     _reverb_tts = TTS.from_pretrained(model_path, variant=variant, codec=codec_path)
     _reverb_model_key = variant
@@ -270,9 +262,9 @@ def _reverb_synthesize(text, wav_path, status=None):
 
     with _reverb_lock:
         tts = _load_reverb(status=status)
-        _report_status(status, "Preparing Reverb-TTS reference voice…")
+        report_status(status, "Preparing Reverb-TTS reference voice…")
         voice = _reverb_cloned_voice(tts)
-        _report_status(status, "Generating speech with Reverb-TTS…")
+        report_status(status, "Generating speech with Reverb-TTS…")
         audio = tts.generate(text, voice, reverb_config()["language"])
         sf.write(wav_path, audio, tts.sample_rate)
 
@@ -357,12 +349,12 @@ def synthesize(text, wav_path, engine=None, status=None):
             log.warning("Reverb synthesis failed, falling back to Piper: %s", exc)
             engine = "piper"
     if engine == "piper" and piper_available():
-        _report_status(status, "Generating speech with Piper…")
+        report_status(status, "Generating speech with Piper…")
         _piper_synthesize(text, wav_path)
         return "piper"
     espeak = shutil.which("espeak-ng") or shutil.which("espeak")
     if espeak:
-        _report_status(status, "Generating speech with espeak-ng…")
+        report_status(status, "Generating speech with espeak-ng…")
         subprocess.run([espeak, "-w", wav_path, text], check=True)
         return "espeak"
     raise RuntimeError("No TTS engine available. Configure Reverb or install Piper/espeak-ng.")
@@ -471,6 +463,6 @@ def speak(text, engine=None, status=None):
     from .tts_worker import isolated_announcement
 
     used, wav, _duration = isolated_announcement(text, engine=engine, status=status)
-    _report_status(status, "Playing voice test…")
+    report_status(status, "Playing voice test…")
     play_wav(wav)
     return used

@@ -121,7 +121,3 @@ def cover_image(path, text, size):
 
 def cover_pixmap(path, text, size):
     return QPixmap.fromImage(cover_image(path, text, size))
-
-
-def cover_icon(path, text, size):
-    return QIcon(cover_pixmap(path, text, size))

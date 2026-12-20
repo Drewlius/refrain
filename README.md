@@ -149,12 +149,13 @@ Install the `espeak-ng` system package as a fallback. It works without a Python 
 ---
 ### MCP Tools
 ```text
-search_tracks          list_playlists         app_status
-create_playlist        add_tracks_to_playlist remove_tracks_from_playlist
-get_playlist           delete_playlist        top_tracks
-play_history           playback_control       play_playlist
-play_tracks            playback_status        announce
-queue_announcement     clear_announcements
+search_tracks          list_playlists         create_playlist
+add_tracks_to_playlist remove_tracks_from_playlist get_playlist
+delete_playlist        top_tracks             play_history
+play_playlist          play_tracks            playback_control
+playback_status        app_status             start_app
+queue_announcement     clear_announcements    announce
+reverb_setup           reverb_configure
 ```
 ---
 ## <div align=center>Features</div>
@@ -183,7 +184,7 @@ Import folders without copying anything. The SQLite database links to your files
 **Theme** can follow your desktop light/dark theme, or you can choose one of the themes listed below:
 - `Refrain Dark`, `Refrain Light`, `Catppuccin Mocha`, or `Nord`.
 
-### Optional ListenBrainz scrobblingMIT license
+### Optional ListenBrainz scrobbling
 **ListenBrainz Scrobbling** can be enabled in Settings with a token from [ListenBrainz](https://listenbrainz.org/settings/). Refrain submits what's playing-now and completed listens after half the track or 4 minutes, whichever comes first. This is off by default.
 
 ---
