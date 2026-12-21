@@ -2,7 +2,7 @@
 Type=Application
 Name=Refrain
 GenericName=Music Player
-Comment=Local-first music library and player
+Comment=Local-first music library and player with bundled local MCP server for an agent to be your DJ.
 Exec=refrain %U
 Icon=refrain
 Terminal=false
