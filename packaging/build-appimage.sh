@@ -95,9 +95,6 @@ cp "$UV" "$APPDIR/usr/bin/uv"
 cp -a "$PYINSTALLER_DIST/refrain" "$APPDIR/usr/lib/refrain"
 ln -s ../lib/refrain/refrain "$APPDIR/usr/bin/refrain"
 
-# The bundled libpipewire looks for its SPA plugins in a build-host-specific
-# path that does not exist on other distributions, which makes playback crash.
-# Ship the matching plugins next to it and point SPA_PLUGIN_DIR at them (AppRun).
 SPA_DIR=""
 for candidate in /usr/lib/x86_64-linux-gnu/spa-0.2 /usr/lib/spa-0.2; do
 	if [ -d "$candidate/support" ]; then
@@ -111,8 +108,6 @@ if [ -z "$SPA_DIR" ]; then
 fi
 cp -a "$SPA_DIR" "$APPDIR/usr/lib/spa-0.2"
 
-# Same problem for the bundled client's PipeWire modules: it looks for them
-# in a build-host-specific path. Ship them and set PIPEWIRE_MODULE_DIR (AppRun).
 PW_MODULE_DIR=""
 for candidate in /usr/lib/x86_64-linux-gnu/pipewire-0.3 /usr/lib/pipewire-0.3; do
 	if [ -f "$candidate/libpipewire-module-protocol-native.so" ]; then
@@ -169,8 +164,9 @@ fi
 ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run \
 	-u "gh-releases-zsync|Drewlius|refrain|latest|Refrain-*x86_64.AppImage.zsync" \
 	"$APPDIR" "$OUTPUT"
+	
 chmod +x "$OUTPUT"
-# appimagetool writes the .zsync next to its working directory, not the output
+
 if [ -f "$ROOT/$(basename "$OUTPUT").zsync" ]; then
 	mv "$ROOT/$(basename "$OUTPUT").zsync" "$OUTPUT.zsync"
 fi
