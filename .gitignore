@@ -9,4 +9,4 @@ build/
 dist/
 *.zsync
 Transatlantic Radio Broadcast.m4a
-vscode/
+.vscode/
