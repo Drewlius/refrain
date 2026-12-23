@@ -6,6 +6,7 @@ import random
 import threading
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import (
     QAbstractTableModel,
@@ -248,7 +249,7 @@ class MainWindow(QMainWindow):
         self.refresh_library()
         self.refresh_playlists()
         self._control = ControlServer(self)
-        self._control.command.connect(self._on_control_command)
+        self._control.handler = self._on_control_command
 
     # ------------------------------------------------------------------ UI
 
@@ -841,23 +842,48 @@ class MainWindow(QMainWindow):
             return
         if action == "refresh_playlists":
             self.refresh_playlists()
-        elif action == "queue_announcement":
-            track_id = command.get("track_id")
-            text = command.get("text", "").strip()
-            if track_id is not None and text:
+        elif action in ("queue_announcement", "queue_announcements"):
+            entries = command["entries"] if action == "queue_announcements" else [command]
+            for entry in entries:
+                track_id = entry["track_id"]
+                text = entry["text"].strip()
+                if not text or self.library.get(track_id) is None:
+                    return {"error": f"Invalid announcement for track {track_id}"}
+            results = []
+            for entry in entries:
+                track_id = entry["track_id"]
+                text = entry["text"].strip()
                 item = {
                     "track_id": track_id,
                     "text": text,
                     "token": (
                         self._synthesis_generation,
                         self._track_synthesis_generations.get(track_id, 0),
+                        uuid4().hex,
                     ),
                 }
                 self._pending_announcements.setdefault(track_id, []).append(item)
                 self._synthesis_backlog.append(item)
                 self._start_submitted_synthesis(item)
+                results.append({"queued_for_track": track_id, "text": text, "one_shot": True})
+            return {"announcements": results} if action == "queue_announcements" else results[0]
+        elif action == "announcement_status":
+            queued = self._queued_announcement_items()
+            return {
+                "pending_count": len(queued) + len(self._announcement_items),
+                "queued_track_ids": sorted(
+                    {
+                        item["track_id"]
+                        for item in queued + self._announcement_items
+                        if item["track_id"] is not None
+                    }
+                ),
+                "preparing": bool(self._synthesis_backlog or self._preparing_track_id is not None),
+                "deferred_track_id": self._deferred_track.id if self._deferred_track else None,
+                "speaking": self._announcement_speaking,
+            }
         elif action == "clear_announcements":
-            self._clear_queued_announcements(command.get("track_id"))
+            return {"cleared": self._clear_queued_announcements(command.get("track_id"))}
         elif action == "play_announcement":
             self._announcement_backlog.append(
                 {
@@ -870,9 +896,14 @@ class MainWindow(QMainWindow):
         elif action == "play_playlist":
             playlist_id = command.get("playlist_id")
             tracks = self.library.playlist_tracks(playlist_id)
-            if tracks:
-                self.show_playlist(playlist_id)
-                self.play_track(tracks[0], queue=tracks)
+            if not tracks:
+                exists = any(playlist["id"] == playlist_id for playlist in self.library.playlists())
+                reason = "Playlist is empty" if exists else "Unknown playlist ID"
+                return {"error": f"{reason}: {playlist_id}"}
+            self.show_playlist(playlist_id)
+            if command.get("shuffle"):
+                self.shuffle_button.setChecked(True)
+            return self.play_track(tracks[0], queue=tracks, report_error=True)
         elif action == "play_tracks":
             tracks = [self.library.get(tid) for tid in command.get("track_ids", [])]
             tracks = [t for t in tracks if t is not None]
@@ -956,8 +987,9 @@ class MainWindow(QMainWindow):
         if track:
             self.play_track(track, queue=self.model.tracks)
 
-    def play_track(self, track, queue=None, record_history=True):
+    def play_track(self, track, queue=None, record_history=True, *, report_error=False):
         if queue is not None:
+            self._deferred_track = None
             self._queue = list(queue)
         elif track not in self._queue:
             self._queue = self.model.tracks
@@ -975,10 +1007,13 @@ class MainWindow(QMainWindow):
         ):
             self._cancel_transition()
         if self._defer_track_start(track):
-            return
+            return {"state": "waiting_for_announcement"}
         try:
             self.player.play(track.path)
         except Exception as exc:
+            self._play_started = None
+            if report_error:
+                return {"error": str(exc)}
             QMessageBox.warning(self, APP_NAME, f"Could not play {track.path}:\n{exc}")
             return
         self._trigger_queued_announcements(track)
@@ -994,6 +1029,7 @@ class MainWindow(QMainWindow):
         index = self._queue_index()
         if index is not None:
             self.table.selectRow(index)
+        return {"state": "started"}
 
     def play_path(self, path):
         try:
@@ -1222,7 +1258,7 @@ class MainWindow(QMainWindow):
         if payload.get("prequeue"):
             track_id = payload["track_id"]
             token = payload["prequeue"]
-            if token != (
+            if token[:2] != (
                 self._synthesis_generation,
                 self._track_synthesis_generations.get(track_id, 0),
             ):
@@ -1372,7 +1408,22 @@ class MainWindow(QMainWindow):
             self.volume.setValue(self._announcement_restore_volume)
             self._announcement_restore_volume = None
 
+    def _queued_announcement_items(self):
+        items = list(self._announcement_backlog)
+        for announcements in (self._pending_announcements, self._ready_announcements):
+            for track_items in announcements.values():
+                items.extend(track_items)
+        if self._prepared_transition:
+            items.extend(self._prepared_transition["items"])
+        if self._transition and not self._announcement_speaking:
+            items.extend(self._transition["items"])
+        return items
+
     def _clear_queued_announcements(self, track_id=None):
+        cleared = sum(
+            track_id is None or track_id == item["track_id"]
+            for item in self._queued_announcement_items()
+        )
         if track_id is None:
             self._synthesis_generation += 1
             self._pending_announcements.clear()
@@ -1416,6 +1467,7 @@ class MainWindow(QMainWindow):
             and track_id in (None, self._deferred_track.id)
         ):
             self._start_deferred_track()
+        return cleared
 
     def _queue_index(self):
         if self._current is None:

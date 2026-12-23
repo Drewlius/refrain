@@ -1,14 +1,16 @@
 """Playback-order history and Recent Plays view tests."""
 
+import json
 import os
-from types import SimpleNamespace
+import threading
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QSettings, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog
 
+from refrain import control
 from refrain.library import Library
 from refrain.tags import Tags
 from refrain.ui import main_window
@@ -61,7 +63,7 @@ class Mpris:
 
 class Control:
     def __init__(self, parent):
-        self.command = SimpleNamespace(connect=lambda slot: None)
+        self.handler = None
 
 
 @pytest.fixture
@@ -146,3 +148,60 @@ def test_recent_plays_empty_state_does_not_start_playback(window):
     assert window.recent_list.item(0).text() == "No recent plays yet."
     window._recent_activated(window.recent_list.item(0))
     assert player.played == []
+
+
+def test_playlist_control_reports_deferred_start_with_modal_dialog(window, monkeypatch):
+    window, library, player = window
+    name = f"refrain-test-modal-{os.getpid()}"
+    monkeypatch.setattr(control, "SOCKET_NAME", name)
+    monkeypatch.setattr(control, "SOCKET_ADDRESS", f"\0{name}")
+    server = control.ControlServer(window)
+    dialog = QDialog(window)
+    track = library.tracks()[0]
+    empty_id = library.create_playlist("Empty")
+    playlist_id = library.create_playlist("Starts with an intro")
+    library.add_to_playlist(playlist_id, [track.id])
+    monkeypatch.setattr(window, "_start_submitted_synthesis", lambda item: None)
+    replies = []
+
+    def handle(command):
+        result = window._on_control_command(command)
+        if command["action"] == "clear_announcements":
+            QTimer.singleShot(0, dialog.accept)
+        return result
+
+    def request_sequence():
+        for command in (
+            {"action": "play_playlist", "playlist_id": 999},
+            {"action": "play_playlist", "playlist_id": empty_id},
+            {"action": "queue_announcement", "track_id": track.id, "text": "First"},
+            {"action": "play_playlist", "playlist_id": playlist_id},
+            {"action": "announcement_status"},
+            {"action": "clear_announcements"},
+        ):
+            replies.append(json.loads(control.send_command(command)))
+
+    server.handler = handle
+    client = threading.Thread(target=request_sequence)
+    client.start()
+    timeout = QTimer(dialog)
+    timeout.setSingleShot(True)
+    timeout.timeout.connect(dialog.reject)
+    timeout.start(6000)
+    assert dialog.exec() == QDialog.DialogCode.Accepted
+    timeout.stop()
+    client.join(2)
+    server.server.close()
+
+    assert replies[0] == {"error": "Unknown playlist ID: 999"}
+    assert replies[1] == {"error": f"Playlist is empty: {empty_id}"}
+    assert replies[3] == {"state": "waiting_for_announcement"}
+    assert replies[4] == {
+        "deferred_track_id": track.id,
+        "pending_count": 1,
+        "preparing": True,
+        "queued_track_ids": [track.id],
+        "speaking": False,
+    }
+    assert replies[5] == {"cleared": 1}
+    assert player.played == [track.path]

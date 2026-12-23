@@ -10,6 +10,7 @@ import importlib.util
 import json
 import logging
 import os
+import sqlite3
 import subprocess
 import sys
 from enum import StrEnum
@@ -122,18 +123,24 @@ def _mpris_set(name, type_string, value):
 
 def _control(command):
     try:
-        send_command(command)
+        response = json.loads(send_command(command))
+        if not isinstance(response, dict):
+            raise TypeError("Invalid reply from Refrain")
+        return response
     except Exception as exc:
         return {"error": str(exc), "hint": "Is Refrain running?"}
-    return None
 
 
 def _control_result(command, result):
-    """Return a control command's error JSON, or the given success JSON."""
-    error = _control(command)
-    if error:
-        return json.dumps(error)
-    return json.dumps(result)
+    response = _control(command)
+    return json.dumps(response if "error" in response else result)
+
+
+def _mutation_result(count_field, count, track_ids, skipped_reason):
+    result = {count_field: count}
+    if count < len(track_ids):
+        result["warning"] = f"Skipped {len(track_ids) - count} {skipped_reason}"
+    return result
 
 
 def _notify_playlists_changed():
@@ -154,47 +161,69 @@ def _notify_playlists_changed():
 
 
 @server.tool()
-def search_tracks(query: str = "", limit: int = 50) -> str:
-    """Search tracks by title, artist, album or genre. Empty query lists all.
-    Returns JSON with track IDs for use with the playlist tools."""
-    tracks = _lib().tracks(query)[: max(1, min(limit, 500))]
-    return json.dumps(_track_dicts(tracks))
-
-
-# ---------------------------------------------------------------------- playlists
+def search_tracks(query: str = "", limit: int = 50, offset: int = 0, compact: bool = False) -> str:
+    """Search by title, artist, album or genre. Compact results omit paths and extended metadata."""
+    tracks = _lib().tracks(query)
+    offset = max(0, offset)
+    page = tracks[offset : offset + max(1, min(limit, 500))]
+    if compact:
+        results = [
+            {"id": track.id, "title": track.title, "artist": track.artist, "album": track.album}
+            for track in page
+        ]
+    else:
+        results = _track_dicts(page)
+    return json.dumps({"tracks": results, "total": len(tracks), "offset": offset})
 
 
 @server.tool()
 def list_playlists() -> str:
-    """List playlists with their names, IDs and track counts."""
-    return json.dumps(_lib().playlists())
+    """List playlists with names, IDs, track counts and MCP ownership."""
+    return json.dumps(_lib().playlists(include_ownership=True))
 
 
 @server.tool()
 def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
-    """Create a playlist, optionally adding tracks by ID (see search_tracks).
-    The running Refrain app refreshes immediately."""
-    playlist_id = _lib().create_playlist(name)
-    if track_ids:
-        _lib().add_to_playlist(playlist_id, track_ids)
+    """Create an MCP-owned playlist and optionally add tracks by ID."""
+    track_ids = track_ids or []
+    try:
+        playlist_id, added = _lib().create_playlist(name, track_ids, owned_by_mcp=True)
+    except (ValueError, OverflowError, sqlite3.Error) as exc:
+        return json.dumps({"error": str(exc)})
     _notify_playlists_changed()
-    return json.dumps({"id": playlist_id, "name": name, "tracks_added": len(track_ids or [])})
+    return json.dumps(
+        {
+            "id": playlist_id,
+            "name": name.strip(),
+            **_mutation_result("tracks_added", added, track_ids, "duplicate track IDs"),
+        }
+    )
 
 
 @server.tool()
 def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Append tracks to an existing playlist. Never edit a user custom confiugred playlist, only your own."""
-    _lib().add_to_playlist(playlist_id, track_ids)
+    """Append tracks to an MCP-owned playlist."""
+    try:
+        added = _lib().add_to_playlist(playlist_id, track_ids, require_mcp_owner=True)
+    except (ValueError, OverflowError, sqlite3.Error) as exc:
+        return json.dumps({"error": str(exc)})
     _notify_playlists_changed()
-    return json.dumps({"added": len(track_ids)})
+    return json.dumps(
+        _mutation_result("added", added, track_ids, "duplicate or already present track IDs")
+    )
 
 
 @server.tool()
 def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Remove tracks from a playlist without deleting audio files. Never Edit a users custom confiugred playlist."""
-    _lib().remove_from_playlist(playlist_id, track_ids)
+    """Remove entries from an MCP-owned playlist while keeping the audio files."""
+    try:
+        removed = _lib().remove_from_playlist(playlist_id, track_ids, require_mcp_owner=True)
+    except (ValueError, OverflowError, sqlite3.Error) as exc:
+        return json.dumps({"error": str(exc)})
     _notify_playlists_changed()
-    return json.dumps({"removed": len(track_ids)})
+    return json.dumps(
+        _mutation_result("removed", removed, track_ids, "duplicate or absent playlist entries")
+    )
 
 
 @server.tool()
@@ -205,17 +234,20 @@ def get_playlist(playlist_id: int) -> str:
 
 @server.tool()
 def delete_playlist(playlist_id: int) -> str:
-    """Delete a playlist. Use this to cleanup Playlist you have created never the users own custom playlsits."""
-    _lib().delete_playlist(playlist_id)
+    """Delete an MCP-owned playlist."""
+    try:
+        deleted = _lib().delete_playlist(playlist_id, require_mcp_owner=True)
+    except (ValueError, OverflowError, sqlite3.Error) as exc:
+        return json.dumps({"deleted": False, "error": str(exc)})
     _notify_playlists_changed()
-    return json.dumps({"deleted": playlist_id})
+    return json.dumps({"deleted": deleted, "playlist_id": playlist_id})
 
 
 @server.tool()
 def top_tracks(limit: int = 25) -> str:
     """Most-played tracks with play counts and last-played timestamps.
-    Great for building playlists around the user's proven favorites."""
-    rows = _lib().top_tracks(limit)
+    The plays and play_count fields are aliases retained for compatibility."""
+    rows = _lib().top_tracks(max(1, min(limit, 500)))
     return json.dumps(
         [
             dict(
@@ -231,7 +263,7 @@ def top_tracks(limit: int = 25) -> str:
 @server.tool()
 def play_history(limit: int = 50) -> str:
     """Most recent qualified listens (half the track or 4 minutes), newest first."""
-    rows = _lib().recent_plays(limit)
+    rows = _lib().recent_plays(max(1, min(limit, 500)))
     tracks = _track_dicts(row["track"] for row in rows)
     return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
 
@@ -256,10 +288,10 @@ def app_status() -> str:
         status = _mpris_get("PlaybackStatus")
     except Exception as exc:
         return json.dumps({"running": False, "ready": False, "error": str(exc)})
-    error = _control({"action": "ping"})
-    result = {"running": True, "ready": error is None, "playback_status": status}
-    if error:
-        result["error"] = error["error"]
+    response = _control({"action": "ping"})
+    result = {"running": True, "ready": "error" not in response, "playback_status": status}
+    if "error" in response:
+        result["error"] = response["error"]
     return json.dumps(result)
 
 
@@ -271,8 +303,8 @@ def start_app() -> str:
         return json.dumps(
             {"started": False, "running": True, "playback_status": status.get("playback_status")}
         )
-    _launch_gui()
-    return json.dumps({"started": True, "running": False})
+    error = _launch_gui()
+    return json.dumps({"error": error} if error else {"state": "starting"})
 
 
 @server.tool()
@@ -281,6 +313,11 @@ def announce(text: str) -> str:
     The running app ducks the music and restores the previous volume."""
     from .tts_worker import isolated_announcement
 
+    if not text.strip():
+        return json.dumps({"error": "Announcement text cannot be empty"})
+    response = _control({"action": "ping"})
+    if "error" in response:
+        return json.dumps(response)
     try:
         engine, wav, duration = isolated_announcement(text)
     except Exception as exc:
@@ -312,19 +349,14 @@ def reverb_setup() -> str:
     steps = []
     if not reference_set:
         steps.append(
-            "Ask the user if they have choosen a reference clip to clone. "
-            "The clip should be approx 10 seconds long. "
-            "It must contain only the target voice. "
-            "It must not contain music or other speakers. "
-            "If the user has not choosen a voice clip help them find one. "
-            "If the user gives you the clip path and its exact transcript, save both with reverb_configure."
+            "If the user has no clip, present several candidates and ask which they want to clone. "
+            "Use about 10 seconds of the target voice alone, without music or other speakers."
         )
     if not transcript_set:
         steps.append(
-            "Advise the user to listen to the clip they want as the DJ Voice, "
-            "and provide the exact transcript verbatim for every word spoken."
-            "The transcript must match the clip word for word with puncuation. "
-            "If it does not match exactly, the cloned voice will be wrong and unsettling."
+            "For the chosen clip, draft the exact transcript and ask the user to verify it "
+            "only if you can natively understand audio. Otherwise ask the user for the exact "
+            "transcript. Save the chosen clip and verified transcript with reverb_configure."
         )
     if engine_choice() not in ("auto", "reverb"):
         steps.append(
@@ -334,7 +366,7 @@ def reverb_setup() -> str:
     if not runtime_installed:
         steps.append(
             "The first announcement downloads the Reverb runtime and model. "
-            "If that does install the runtime properly help the user install Reverb-TTS on their machine. "
+            "If the automatic installation fails, help the user install Reverb-TTS. "
             "This is several GB. If you close Refrain the download will Stop. "
         )
     system = system_report()
@@ -412,26 +444,48 @@ def queue_announcement(text: str, track_id: int) -> str:
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
         return json.dumps({"error": f"Unknown track ID: {track_id}"})
-    return _control_result(
-        {"action": "queue_announcement", "text": text, "track_id": track_id},
-        {"queued_for_track": track_id, "text": text, "one_shot": True},
+    return json.dumps(
+        _control({"action": "queue_announcement", "text": text, "track_id": track_id})
     )
 
 
 @server.tool()
+def queue_announcements(entries: list[dict]) -> str:
+    """Queue a batch of introductions. Each entry needs an integer track_id and nonempty text."""
+    for index, entry in enumerate(entries):
+        track_id = entry.get("track_id")
+        text = entry.get("text")
+        if type(track_id) is not int or not isinstance(text, str) or not text.strip():
+            return json.dumps({"error": f"Invalid announcement at index {index}"})
+        if _lib().get(track_id) is None:
+            return json.dumps({"error": f"Unknown track ID: {track_id}", "index": index})
+    if not entries:
+        return json.dumps({"announcements": []})
+    response = _control({"action": "queue_announcements", "entries": entries})
+    if "announcements" not in response and "error" not in response:
+        response = {"error": "Refrain did not report queued announcements"}
+    return json.dumps(response)
+
+
+@server.tool()
 def clear_announcements(track_id: int | None = None) -> str:
-    """Clear waiting announcements for one track, or all tracks when omitted.
-    Does not interrupt an announcement already playing."""
-    return _control_result(
-        {"action": "clear_announcements", "track_id": track_id},
-        {"cleared": track_id if track_id is not None else "all"},
-    )
+    """Clear waiting announcements for one track or all tracks and return the count."""
+    response = _control({"action": "clear_announcements", "track_id": track_id})
+    if "cleared" not in response and "error" not in response:
+        response = {"error": "Refrain did not report how many announcements it cleared"}
+    return json.dumps(response)
+
+
+@server.tool()
+def announcement_status() -> str:
+    """Report queued intros, preparation, and the track waiting to start."""
+    return json.dumps(_control({"action": "announcement_status"}))
 
 
 @server.tool()
 def playback_status() -> str:
     """Current track, playback state, position and remaining seconds.
-    Not needed for queued announcement timing."""
+    Use announcement_status to check for a deferred start."""
     try:
         metadata = _mpris_get("Metadata")
         position = _mpris_get("Position") / 1_000_000
@@ -455,15 +509,12 @@ def playback_status() -> str:
 @server.tool()
 def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
     """Start playing a playlist in the running app, replacing the queue."""
-    error = _control({"action": "play_playlist", "playlist_id": playlist_id})
-    if error:
-        return json.dumps(error)
-    if shuffle:
-        try:
-            _mpris_set("Shuffle", "b", True)
-        except Exception as exc:
-            log.warning("Could not enable shuffle: %s", exc)
-    return json.dumps({"playing_playlist": playlist_id})
+    response = _control({"action": "play_playlist", "playlist_id": playlist_id, "shuffle": shuffle})
+    if "error" in response:
+        return json.dumps(response)
+    if "state" not in response:
+        return json.dumps({"error": "Refrain did not report a playback state"})
+    return json.dumps({"playlist_id": playlist_id, **response})
 
 
 @server.tool()
@@ -496,8 +547,9 @@ def _launch_gui():
             stderr=subprocess.DEVNULL,
         )
         log.info("Launched the Refrain GUI: %s", command[0])
-    except Exception:
+    except OSError as exc:
         log.warning("Could not launch the Refrain GUI", exc_info=True)
+        return str(exc)
 
 
 def main():

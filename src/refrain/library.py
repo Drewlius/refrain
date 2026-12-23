@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS excluded_paths (
 
 CREATE TABLE IF NOT EXISTS playlists (
     id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE
+    name TEXT NOT NULL UNIQUE,
+    owned_by_mcp INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS playlist_items (
@@ -199,6 +200,12 @@ class Library:
         self._conn.execute("PRAGMA foreign_keys = ON")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
+            self._conn.execute("BEGIN IMMEDIATE")
+            columns = self._conn.execute("PRAGMA table_info(playlists)").fetchall()
+            if not any(column["name"] == "owned_by_mcp" for column in columns):
+                self._conn.execute(
+                    "ALTER TABLE playlists ADD COLUMN owned_by_mcp INTEGER NOT NULL DEFAULT 0"
+                )
 
     def close(self):
         with self._lock:
@@ -396,52 +403,95 @@ class Library:
 
     # ------------------------------------------------------------------ playlists
 
-    def create_playlist(self, name):
+    def create_playlist(self, name, track_ids=(), *, owned_by_mcp=False):
         name = name.strip()
         if not name:
             raise ValueError("Playlist name cannot be empty")
         with self._lock, self._conn:
-            cursor = self._conn.execute("INSERT INTO playlists(name) VALUES (?)", (name,))
-            return cursor.lastrowid
+            self._conn.execute("BEGIN IMMEDIATE")
+            if owned_by_mcp:
+                self._validate_playlist_tracks(track_ids)
+            cursor = self._conn.execute(
+                "INSERT INTO playlists(name, owned_by_mcp) VALUES (?, ?)", (name, owned_by_mcp)
+            )
+            playlist_id = cursor.lastrowid
+            added = self._append_playlist_tracks(playlist_id, track_ids)
+            return (playlist_id, added) if owned_by_mcp else playlist_id
 
     def rename_playlist(self, playlist_id, name):
         with self._lock, self._conn:
             self._conn.execute("UPDATE playlists SET name = ? WHERE id = ?", (name, playlist_id))
 
-    def delete_playlist(self, playlist_id):
-        with self._lock, self._conn:
-            self._conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+    def _require_mcp_playlist(self, playlist_id):
+        row = self._conn.execute(
+            "SELECT owned_by_mcp FROM playlists WHERE id = ?", (playlist_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Unknown playlist ID: {playlist_id}")
+        if not row["owned_by_mcp"]:
+            raise ValueError(f"Playlist {playlist_id} is not owned by MCP")
 
-    def playlists(self):
+    def delete_playlist(self, playlist_id, *, require_mcp_owner=False):
+        with self._lock, self._conn:
+            if require_mcp_owner:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._require_mcp_playlist(playlist_id)
+            cursor = self._conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+            return bool(cursor.rowcount)
+
+    def playlists(self, *, include_ownership=False):
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT p.id, p.name, COUNT(i.track_id) AS count
+                SELECT p.id, p.name, p.owned_by_mcp, COUNT(i.track_id) AS count
                 FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
                 GROUP BY p.id ORDER BY p.name COLLATE NOCASE
                 """
             ).fetchall()
-        return [{"id": r["id"], "name": r["name"], "count": r["count"]} for r in rows]
+        playlists = [{"id": row["id"], "name": row["name"], "count": row["count"]} for row in rows]
+        if include_ownership:
+            for playlist, row in zip(playlists, rows):
+                playlist["owned_by_mcp"] = bool(row["owned_by_mcp"])
+        return playlists
 
-    def add_to_playlist(self, playlist_id, track_ids):
-        with self._lock, self._conn:
-            position = self._conn.execute(
-                "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id = ?",
-                (playlist_id,),
-            ).fetchone()[0]
-            for offset, track_id in enumerate(track_ids):
-                self._conn.execute(
-                    "INSERT OR IGNORE INTO playlist_items(playlist_id, position, track_id) "
-                    "VALUES (?, ?, ?)",
-                    (playlist_id, position + offset, track_id),
-                )
+    def _validate_playlist_tracks(self, track_ids):
+        missing = [track_id for track_id in dict.fromkeys(track_ids) if self.get(track_id) is None]
+        if missing:
+            raise ValueError(f"Unknown track IDs: {missing}")
 
-    def remove_from_playlist(self, playlist_id, track_ids):
+    def _append_playlist_tracks(self, playlist_id, track_ids):
+        position = self._conn.execute(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_items WHERE playlist_id = ?",
+            (playlist_id,),
+        ).fetchone()[0]
+        cursor = self._conn.executemany(
+            "INSERT OR IGNORE INTO playlist_items(playlist_id, position, track_id) VALUES (?, ?, ?)",
+            [
+                (playlist_id, position + offset, track_id)
+                for offset, track_id in enumerate(track_ids)
+            ],
+        )
+        return cursor.rowcount
+
+    def add_to_playlist(self, playlist_id, track_ids, *, require_mcp_owner=False):
         with self._lock, self._conn:
-            self._conn.executemany(
+            if require_mcp_owner:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._require_mcp_playlist(playlist_id)
+                self._validate_playlist_tracks(track_ids)
+            return self._append_playlist_tracks(playlist_id, track_ids)
+
+    def remove_from_playlist(self, playlist_id, track_ids, *, require_mcp_owner=False):
+        with self._lock, self._conn:
+            if require_mcp_owner:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._require_mcp_playlist(playlist_id)
+                self._validate_playlist_tracks(track_ids)
+            cursor = self._conn.executemany(
                 "DELETE FROM playlist_items WHERE playlist_id = ? AND track_id = ?",
-                [(playlist_id, t) for t in track_ids],
+                [(playlist_id, track_id) for track_id in track_ids],
             )
+            return cursor.rowcount
 
     # ------------------------------------------------------------------ play history
 

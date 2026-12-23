@@ -19,6 +19,7 @@ class Volume:
 
 class DummyWindow:
     def __init__(self):
+        self.library = SimpleNamespace(get=lambda track_id: object())
         self._pending_announcements = {}
         self._ready_announcements = {}
         self._synthesis_backlog = []
@@ -73,6 +74,9 @@ class DummyWindow:
 
     def _start_submitted_synthesis(self, item=None):
         MainWindow._start_submitted_synthesis(self, item)
+
+    def _queued_announcement_items(self):
+        return MainWindow._queued_announcement_items(self)
 
     def _complete_synthesis_item(self, completed):
         MainWindow._complete_synthesis_item(self, completed)
@@ -152,7 +156,7 @@ def test_clear_announcements_by_track_and_all():
     window._ready_announcements = {5: [ready(5)], 6: [ready(6)]}
     window._prepared_transition = {"track_id": 5, "items": [ready(5)], "duration": 1.0}
 
-    MainWindow._clear_queued_announcements(window, 5)
+    assert MainWindow._clear_queued_announcements(window, 5) == 4
     assert list(window._pending_announcements) == [6]
     assert [entry["track_id"] for entry in window._announcement_backlog] == [6]
     assert [entry["track_id"] for entry in window._synthesis_backlog] == [6]
@@ -160,7 +164,7 @@ def test_clear_announcements_by_track_and_all():
     assert window._prepared_transition is None
 
     window._prepared_transition = {"track_id": 6, "items": [ready(6)], "duration": 1.0}
-    MainWindow._clear_queued_announcements(window)
+    assert MainWindow._clear_queued_announcements(window) == 4
     assert window._pending_announcements == {}
     assert window._ready_announcements == {}
     assert window._synthesis_backlog == []
@@ -210,7 +214,13 @@ def test_submissions_store_generated_wavs_for_playback():
     assert len(submitted) == 2
     assert len(window._synthesis_backlog) == 2
 
-    for item in submitted:
+    status = MainWindow._on_control_command(window, {"action": "announcement_status"})
+    assert status["pending_count"] == 2
+    assert status["queued_track_ids"] == [2]
+    assert status["preparing"]
+    assert submitted[0]["token"] != submitted[1]["token"]
+
+    for index, item in enumerate(submitted):
         MainWindow._on_announcement_ready(
             window,
             {
@@ -220,6 +230,8 @@ def test_submissions_store_generated_wavs_for_playback():
                 "prequeue": item["token"],
             },
         )
+
+        assert len(window._pending_announcements.get(2, [])) == 1 - index
 
     assert len(window._ready_announcements[2]) == 2
     assert window._synthesis_backlog == []

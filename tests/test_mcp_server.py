@@ -2,82 +2,110 @@
 
 import json
 import logging
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
 
 from refrain import mcp_server, tts_worker
+from refrain.library import Library
+from refrain.tags import Tags
 
 
 class FakeLibrary:
-    def __init__(self):
-        self.added = None
-        self.removed = None
-        self.deleted = None
-
-    def create_playlist(self, name):
-        return 7
-
-    def add_to_playlist(self, playlist_id, track_ids):
-        self.added = (playlist_id, track_ids)
-
-    def remove_from_playlist(self, playlist_id, track_ids):
-        self.removed = (playlist_id, track_ids)
-
-    def delete_playlist(self, playlist_id):
-        self.deleted = playlist_id
-
     def get(self, track_id):
         return object() if track_id == 1 else None
 
 
-def test_playlist_tools_notify_running_app(monkeypatch):
-    library = FakeLibrary()
-    sent = []
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    library = Library(tmp_path / "library.db")
+    library._upsert("/music/track.mp3", Tags(title="Track"), 1.0, 100)
     monkeypatch.setattr(mcp_server, "_lib", lambda: library)
+    yield library
+    library.close()
+
+
+def test_playlist_tools_notify_running_app(monkeypatch, library):
+    sent = []
     monkeypatch.setattr(mcp_server, "send_command", sent.append)
+    track_id = library.tracks()[0].id
 
-    created = json.loads(mcp_server.create_playlist("Favourites", [1, 2]))
-    added = json.loads(mcp_server.add_tracks_to_playlist(7, [3]))
-    removed = json.loads(mcp_server.remove_tracks_from_playlist(7, [3]))
-    deleted = json.loads(mcp_server.delete_playlist(7))
+    created = json.loads(mcp_server.create_playlist(" Favourites ", [track_id, track_id]))
+    playlist_id = created["id"]
+    added = json.loads(mcp_server.add_tracks_to_playlist(playlist_id, [track_id]))
+    removed = json.loads(mcp_server.remove_tracks_from_playlist(playlist_id, [track_id, track_id]))
+    deleted = json.loads(mcp_server.delete_playlist(playlist_id))
 
-    assert created == {"id": 7, "name": "Favourites", "tracks_added": 2}
-    assert library.added == (7, [3])
-    assert library.removed == (7, [3])
-    assert library.deleted == 7
-    assert added == {"added": 1}
-    assert removed == {"removed": 1}
-    assert deleted == {"deleted": 7}
+    assert created["name"] == "Favourites"
+    assert created["tracks_added"] == 1
+    assert "warning" in created
+    assert added["added"] == 0
+    assert "warning" in added
+    assert removed["removed"] == 1
+    assert "warning" in removed
+    assert deleted == {"deleted": True, "playlist_id": playlist_id}
     assert sent == [{"action": "refresh_playlists"}] * 4
 
 
-def test_playlist_tools_work_when_app_is_not_running(monkeypatch):
-    monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
+def test_playlist_errors_leave_database_unchanged(monkeypatch, library):
+    sent = []
+    monkeypatch.setattr(mcp_server, "send_command", sent.append)
+    user_id = library.create_playlist("User playlist")
+    track_id = library.tracks()[0].id
+    for outcome in (
+        mcp_server.create_playlist("Bad tracks", [track_id, 999]),
+        mcp_server.create_playlist("User playlist", [track_id]),
+        mcp_server.create_playlist(" "),
+        mcp_server.add_tracks_to_playlist(user_id, [track_id]),
+        mcp_server.remove_tracks_from_playlist(user_id, [track_id]),
+        mcp_server.delete_playlist(user_id),
+        mcp_server.add_tracks_to_playlist(999, [track_id]),
+        mcp_server.remove_tracks_from_playlist(999, [track_id]),
+    ):
+        assert "error" in json.loads(outcome)
+    missing = json.loads(mcp_server.delete_playlist(999))
+    assert missing["deleted"] is False
+    assert "error" in missing
+    assert json.loads(mcp_server.list_playlists()) == [
+        {"id": user_id, "name": "User playlist", "count": 0, "owned_by_mcp": False}
+    ]
+    assert sent == []
+
+
+def test_playlist_tools_work_when_app_is_not_running(monkeypatch, library):
 
     def unavailable(command):
         raise ConnectionRefusedError("Refrain is not running")
 
     monkeypatch.setattr(mcp_server, "send_command", unavailable)
-    assert json.loads(mcp_server.create_playlist("Offline"))["id"] == 7
+    assert json.loads(mcp_server.create_playlist("Offline"))["name"] == "Offline"
 
 
-def test_playlist_refresh_failure_is_logged_but_does_not_fail(monkeypatch, caplog):
-    monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
+def test_playlist_refresh_failure_is_logged_but_does_not_fail(monkeypatch, caplog, library):
 
     def broken(command):
         raise RuntimeError("socket exploded")
 
     monkeypatch.setattr(mcp_server, "send_command", broken)
     with caplog.at_level(logging.WARNING, logger="refrain.mcp_server"):
-        assert json.loads(mcp_server.create_playlist("Offline"))["id"] == 7
+        assert json.loads(mcp_server.create_playlist("Offline"))["name"] == "Offline"
     assert "Could not notify Refrain of playlist changes" in caplog.text
 
 
 def test_native_announcement_queue_commands(monkeypatch):
     sent = []
     monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
-    monkeypatch.setattr(mcp_server, "send_command", sent.append)
+
+    def send(command):
+        sent.append(command)
+        replies = {
+            "queue_announcement": {"queued_for_track": 1, "text": "Next up", "one_shot": True},
+            "clear_announcements": {"cleared": 3 if command.get("track_id") else 0},
+        }
+        return json.dumps(replies[command["action"]])
+
+    monkeypatch.setattr(mcp_server, "send_command", send)
 
     queued = json.loads(mcp_server.queue_announcement("Next up", 1))
     cleared_track = json.loads(mcp_server.clear_announcements(1))
@@ -85,8 +113,8 @@ def test_native_announcement_queue_commands(monkeypatch):
     invalid = json.loads(mcp_server.queue_announcement("Missing", 999))
 
     assert queued == {"queued_for_track": 1, "text": "Next up", "one_shot": True}
-    assert cleared_track == {"cleared": 1}
-    assert cleared_all == {"cleared": "all"}
+    assert cleared_track == {"cleared": 3}
+    assert cleared_all == {"cleared": 0}
     assert "error" in invalid
     assert sent == [
         {"action": "queue_announcement", "text": "Next up", "track_id": 1},
@@ -102,17 +130,20 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
         "isolated_announcement",
         lambda text: ("reverb", "/tmp/announcement.wav", 1.25),
     )
-    monkeypatch.setattr(mcp_server, "send_command", sent.append)
+    monkeypatch.setattr(
+        mcp_server, "send_command", lambda command: sent.append(command) or '{"ok": true}'
+    )
 
     result = json.loads(mcp_server.announce("Use app playback"))
 
     assert result == {"announced": "Use app playback", "engine": "reverb", "duration_s": 1.25}
     assert sent == [
+        {"action": "ping"},
         {
             "action": "play_announcement",
             "wav": "/tmp/announcement.wav",
             "duration": 1.25,
-        }
+        },
     ]
 
 
@@ -268,7 +299,9 @@ def test_playback_control_uses_mpris_methods(monkeypatch):
 def test_app_status_checks_mpris_and_control(monkeypatch):
     sent = []
     monkeypatch.setattr(mcp_server, "_mpris_get", lambda name: "Paused")
-    monkeypatch.setattr(mcp_server, "send_command", sent.append)
+    monkeypatch.setattr(
+        mcp_server, "send_command", lambda command: sent.append(command) or '{"ok": true}'
+    )
 
     result = json.loads(mcp_server.app_status())
 
@@ -280,7 +313,7 @@ def test_start_app_launches_only_when_absent(monkeypatch):
     launched = []
     monkeypatch.setattr(mcp_server, "_launch_gui", lambda: launched.append(True))
     monkeypatch.setattr(mcp_server, "app_status", lambda: json.dumps({"running": False}))
-    assert json.loads(mcp_server.start_app()) == {"started": True, "running": False}
+    assert json.loads(mcp_server.start_app()) == {"state": "starting"}
     assert launched == [True]
 
     launched.clear()
@@ -317,4 +350,89 @@ def test_track_responses_include_play_counts(monkeypatch):
     monkeypatch.setattr(mcp_server, "_lib", lambda: LibraryWithCounts())
     result = json.loads(mcp_server.search_tracks("Song"))
 
-    assert result[0]["plays"] == 3
+    assert result["tracks"][0]["plays"] == 3
+    assert result["total"] == 1
+    assert json.loads(mcp_server.search_tracks("Song", offset=1, compact=True)) == {
+        "tracks": [],
+        "total": 1,
+        "offset": 1,
+    }
+    compact = json.loads(mcp_server.search_tracks("Song", compact=True))
+    assert compact["tracks"] == [{"id": 1, "title": "Song", "artist": "Artist", "album": "Album"}]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"error": "Unknown playlist ID: 3"},
+        {"error": "Playlist is empty: 3"},
+        {"state": "waiting_for_announcement"},
+        {"state": "started"},
+    ],
+)
+def test_play_playlist_returns_gui_result(monkeypatch, reply):
+    def send(command):
+        assert command == {"action": "play_playlist", "playlist_id": 3, "shuffle": True}
+        return json.dumps(reply)
+
+    monkeypatch.setattr(mcp_server, "send_command", send)
+    expected = reply if "error" in reply else {"playlist_id": 3, **reply}
+    assert json.loads(mcp_server.play_playlist(3, shuffle=True)) == expected
+
+
+def test_announcement_batch_validates_before_sending(monkeypatch):
+    sent = []
+    monkeypatch.setattr(mcp_server, "_lib", lambda: FakeLibrary())
+
+    def send(command):
+        sent.append(command)
+        return json.dumps(
+            {
+                "announcements": [
+                    {"queued_for_track": entry["track_id"], "text": entry["text"], "one_shot": True}
+                    for entry in command["entries"]
+                ]
+            }
+        )
+
+    monkeypatch.setattr(mcp_server, "send_command", send)
+    entries = [{"track_id": 1, "text": "First"}, {"track_id": 1, "text": "Second"}]
+    assert "error" in json.loads(
+        mcp_server.queue_announcements([*entries, {"track_id": 999, "text": "Invalid"}])
+    )
+    assert sent == []
+    result = json.loads(mcp_server.queue_announcements(entries))
+    assert [entry["text"] for entry in result["announcements"]] == ["First", "Second"]
+    assert sent == [{"action": "queue_announcements", "entries": entries}]
+
+
+def test_announce_validates_before_synthesis(monkeypatch):
+    def unavailable(command):
+        assert command == {"action": "ping"}
+        raise ConnectionRefusedError("App unavailable")
+
+    monkeypatch.setattr(mcp_server, "send_command", unavailable)
+    monkeypatch.setattr(
+        tts_worker, "isolated_announcement", lambda text: pytest.fail("synthesized")
+    )
+    assert "empty" in json.loads(mcp_server.announce(" "))["error"]
+    assert json.loads(mcp_server.announce("Hello"))["error"] == "App unavailable"
+
+
+def test_existing_playlists_migrate_as_protected(tmp_path, monkeypatch):
+    path = tmp_path / "legacy.db"
+    connection = sqlite3.connect(path)
+    with connection:
+        connection.execute("CREATE TABLE playlists (id INTEGER PRIMARY KEY, name TEXT UNIQUE)")
+        connection.execute("INSERT INTO playlists VALUES (7, 'Existing playlist')")
+    connection.close()
+
+    library = Library(path)
+    try:
+        monkeypatch.setattr(mcp_server, "_lib", lambda: library)
+        assert "error" in json.loads(mcp_server.delete_playlist(7))
+        existing = json.loads(mcp_server.list_playlists())[0]
+        assert existing["id"] == 7
+        assert existing["owned_by_mcp"] is False
+    finally:
+        library.close()
