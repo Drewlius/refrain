@@ -202,6 +202,7 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["quality_configured"] is False
     assert result["ready_to_test"] is False
     assert any("transcript" in step for step in result["steps"])
+    assert not any("call announce" in step for step in result["steps"])
     assert any("starting quality" in step for step in result["steps"])
 
     monkeypatch.setattr(
@@ -221,6 +222,13 @@ def test_reverb_setup_reports_missing_configuration(monkeypatch):
     assert result["ready_to_test"] is True
     assert result["variant"] == "fp32"
     assert not any("starting quality" in step for step in result["steps"])
+    assert any("Auto can fall back" in step for step in result["steps"])
+
+    monkeypatch.setattr(tts, "engine_choice", lambda: "piper")
+    result = json.loads(mcp_server.reverb_setup())
+    assert result["configured"] is True
+    assert result["ready_to_test"] is False
+    assert not any("call announce" in step for step in result["steps"])
 
 
 def test_reverb_setup_recommends_int8_without_gpu(monkeypatch):

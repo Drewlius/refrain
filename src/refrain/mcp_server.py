@@ -28,13 +28,11 @@ log = logging.getLogger(__name__)
 server = MCPServer(
     name="refrain",
     instructions=(
-        "Control the Refrain music player. Search the local library, create and "
-        "edit playlists (the app picks up changes automatically), and control "
-        "playback of the running app. Use app_status to check app readiness. "
-        "Start playlists with play_playlist or tracks with play_tracks. Use "
-        "playback_control with PlayPause to toggle playback. For song introductions or track "
-        "commentary, use queue_announcement before playback; it is non-blocking "
-        "and fires at track start. Use announce for an immediate interruption."
+        "Search the local music library and manage MCP-owned playlists with or without "
+        "the Refrain app open. Use app_status before sending playback or announcement commands. "
+        "Queue track intros before starting playback. If play_playlist returns "
+        "waiting_for_announcement, use announcement_status to follow the deferred start. "
+        "Use announce for a one-off message."
     ),
 )
 
@@ -162,7 +160,9 @@ def _notify_playlists_changed():
 
 @server.tool()
 def search_tracks(query: str = "", limit: int = 50, offset: int = 0, compact: bool = False) -> str:
-    """Search by title, artist, album or genre. Compact results omit paths and extended metadata."""
+    """Search by title, artist, album or genre. An empty query matches the whole library.
+    Returns tracks, the total match count, and the zero-based offset. Limit is clamped to
+    1–500. Compact tracks contain ID, title, artist, and album."""
     tracks = _lib().tracks(query)
     offset = max(0, offset)
     page = tracks[offset : offset + max(1, min(limit, 500))]
@@ -184,7 +184,9 @@ def list_playlists() -> str:
 
 @server.tool()
 def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
-    """Create an MCP-owned playlist and optionally add tracks by ID."""
+    """Create an MCP-owned playlist, optionally with tracks in the supplied order.
+    An unknown track ID rejects creation. Duplicate track IDs are skipped.
+    Returns the playlist ID, name, and number of tracks inserted."""
     track_ids = track_ids or []
     try:
         playlist_id, added = _lib().create_playlist(name, track_ids, owned_by_mcp=True)
@@ -202,7 +204,8 @@ def create_playlist(name: str, track_ids: list[int] | None = None) -> str:
 
 @server.tool()
 def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Append tracks to an MCP-owned playlist."""
+    """Append tracks to an MCP-owned playlist and return the number inserted.
+    Unknown track IDs reject the update. Duplicate and existing entries are skipped."""
     try:
         added = _lib().add_to_playlist(playlist_id, track_ids, require_mcp_owner=True)
     except (ValueError, OverflowError, sqlite3.Error) as exc:
@@ -215,7 +218,9 @@ def add_tracks_to_playlist(playlist_id: int, track_ids: list[int]) -> str:
 
 @server.tool()
 def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
-    """Remove entries from an MCP-owned playlist while keeping the audio files."""
+    """Remove entries from an MCP-owned playlist and return the number removed.
+    Unknown track IDs reject the update. Duplicate and absent entries are skipped.
+    Audio files stay in the library."""
     try:
         removed = _lib().remove_from_playlist(playlist_id, track_ids, require_mcp_owner=True)
     except (ValueError, OverflowError, sqlite3.Error) as exc:
@@ -228,13 +233,14 @@ def remove_tracks_from_playlist(playlist_id: int, track_ids: list[int]) -> str:
 
 @server.tool()
 def get_playlist(playlist_id: int) -> str:
-    """Return the tracks in a playlist."""
+    """Return tracks in playlist order. An empty or unknown playlist returns an empty list."""
     return json.dumps(_track_dicts(_lib().playlist_tracks(playlist_id)))
 
 
 @server.tool()
 def delete_playlist(playlist_id: int) -> str:
-    """Delete an MCP-owned playlist."""
+    """Delete an MCP-owned playlist. Returns deleted=true on success or deleted=false with an
+    error for a missing or protected playlist. Audio files stay in the library."""
     try:
         deleted = _lib().delete_playlist(playlist_id, require_mcp_owner=True)
     except (ValueError, OverflowError, sqlite3.Error) as exc:
@@ -246,7 +252,7 @@ def delete_playlist(playlist_id: int) -> str:
 @server.tool()
 def top_tracks(limit: int = 25) -> str:
     """Most-played tracks with play counts and last-played timestamps.
-    The plays and play_count fields are aliases retained for compatibility."""
+    Limit is clamped to 1–500. The plays and play_count fields report the same count."""
     rows = _lib().top_tracks(max(1, min(limit, 500)))
     return json.dumps(
         [
@@ -262,7 +268,8 @@ def top_tracks(limit: int = 25) -> str:
 
 @server.tool()
 def play_history(limit: int = 50) -> str:
-    """Most recent qualified listens (half the track or 4 minutes), newest first."""
+    """Return qualified listens, newest first. A listen qualifies at half the track duration
+    or four minutes, whichever comes first. Limit is clamped to 1–500."""
     rows = _lib().recent_plays(max(1, min(limit, 500)))
     tracks = _track_dicts(row["track"] for row in rows)
     return json.dumps([dict(track, played_at=row["played_at"]) for track, row in zip(tracks, rows)])
@@ -273,7 +280,8 @@ def play_history(limit: int = 50) -> str:
 
 @server.tool()
 def playback_control(method: PlaybackMethod) -> str:
-    """Methods: PlayPause, Next, Previous, Stop."""
+    """Send PlayPause, Next, Previous, or Stop to the running app via MPRIS.
+    Returns the dispatched method. Use playback_status for the resulting player state."""
     try:
         _mpris_call(method.value)
     except Exception as exc:
@@ -283,7 +291,8 @@ def playback_control(method: PlaybackMethod) -> str:
 
 @server.tool()
 def app_status() -> str:
-    """Check whether Refrain is running and ready for control commands."""
+    """Check the GUI's MPRIS service and control socket. Running means MPRIS responded.
+    Ready means the control socket also responded."""
     try:
         status = _mpris_get("PlaybackStatus")
     except Exception as exc:
@@ -297,7 +306,8 @@ def app_status() -> str:
 
 @server.tool()
 def start_app() -> str:
-    """Start the Refrain GUI if it is not already running."""
+    """Launch the Refrain GUI if MPRIS is unavailable. A successful launch request returns
+    state=starting. Check app_status for readiness."""
     status = json.loads(app_status())
     if status.get("running"):
         return json.dumps(
@@ -309,8 +319,9 @@ def start_app() -> str:
 
 @server.tool()
 def announce(text: str) -> str:
-    """Make a short one off announcement immediately.
-    The running app ducks the music and restores the previous volume."""
+    """Synthesize a one-off announcement and submit it to the running app. Waits for synthesis
+    and returns the engine used and the audio duration. The app ducks music during speech
+    and restores volume afterward. Speech uses the first 500 characters."""
     from .tts_worker import isolated_announcement
 
     if not text.strip():
@@ -331,9 +342,9 @@ def announce(text: str) -> str:
 
 @server.tool()
 def reverb_setup() -> str:
-    """Report the Reverb setup state and the next steps.
-    Call this after an announcement error, after the user reports a
-    problem, or before Reverb is set up. This tool does not change settings."""
+    """Read the saved Reverb settings, runtime status, hardware report, and setup steps.
+    Configured means a reference path and transcript are saved. Ready to test also
+    requires Auto or Reverb to be selected. Settings are unchanged."""
     from .runtime import RUNTIME_DIR
     from .tts import engine_choice, reverb_config, reverb_quality_configured
 
@@ -346,6 +357,8 @@ def reverb_setup() -> str:
     runtime_installed = (
         importlib.util.find_spec("reverb_tts") is not None or (RUNTIME_DIR / ".complete").is_file()
     )
+    engine = engine_choice()
+    ready_to_test = configured and engine in ("auto", "reverb")
     steps = []
     if not reference_set:
         steps.append(
@@ -358,16 +371,14 @@ def reverb_setup() -> str:
             "only if you can natively understand audio. Otherwise ask the user for the exact "
             "transcript. Save the chosen clip and verified transcript with reverb_configure."
         )
-    if engine_choice() not in ("auto", "reverb"):
+    if engine not in ("auto", "reverb"):
         steps.append(
-            "Advise the user that Reverb TTS only takes a few minutes to setup if their computer can support it, "
-            "and that you can help them set it up. It is the best way to experience the DJ feature"
+            f"The selected engine is {engine}. Ask the user whether to select Reverb before testing it."
         )
     if not runtime_installed:
         steps.append(
-            "The first announcement downloads the Reverb runtime and model. "
-            "If the automatic installation fails, help the user install Reverb-TTS. "
-            "This is several GB. If you close Refrain the download will Stop. "
+            "The first Reverb synthesis installs the runtime and downloads model files. "
+            "Allow several GB of disk space for the downloads."
         )
     system = system_report()
     if not quality_configured:
@@ -377,32 +388,28 @@ def reverb_setup() -> str:
             "Use it as the starting quality."
         )
     if not system["gpu"]:
+        steps.append("No GPU was detected. CPU synthesis can take longer.")
+    if not runtime_installed and system["disk_free_gb"] < 15:
         steps.append(
-            "No GPU was found. Reverb will use the CPU. "
-            "It will work, but speech will take longer to make. "
-            "Do not change the user's voice or saved quality."
+            f"{system['disk_free_gb']} GB of disk space is free. "
+            "Check available space before the first Reverb synthesis."
         )
-    if system["disk_free_gb"] < 15:
+    if ready_to_test:
         steps.append(
-            f"Only {system['disk_free_gb']} GB of disk space is free. "
-            "The Reverb runtime and model need several GB. "
-            "Tell the user to free disk space before the first announcement."
+            "Once app_status reports ready, call announce with a short test sentence. "
+            "Check the returned engine. Auto can fall back to Piper or espeak if Reverb fails. "
+            "Report the result and get the user's approval before changing their engine."
         )
-    steps.append(
-        "Call announce with a short test sentence. "
-        "If it returns an error, tell the user the exact error. "
-        "Do not switch to another engine."
-    )
     return json.dumps(
         {
-            "engine": engine_choice(),
+            "engine": engine,
             "configured": configured,
             "reference_set": reference_set,
             "transcript_set": transcript_set,
             "variant": config["variant"],
             "quality_configured": quality_configured,
             "runtime_installed": runtime_installed,
-            "ready_to_test": configured,
+            "ready_to_test": ready_to_test,
             "system": system,
             "steps": steps,
         }
@@ -416,14 +423,11 @@ def reverb_configure(
     reference: str | None = None,
     transcript: str | None = None,
 ) -> str:
-    """Save DJ voice settings.
-
-    Give only the values to change.
-    Use this to save what the user gave you or asked you to change.
-    Use this to save the starting quality when reverb_setup says no quality is saved.
-    Do not change a quality the user already saved.
-    Quality must be int4, int8, fp16, or fp32.
-    Changes apply to the next announcement."""
+    """Save the supplied DJ voice settings for subsequent synthesis. Omit settings to keep.
+    Variant accepts int4, int8, fp16, or fp32. Engine accepts auto, reverb, piper,
+    or espeak. Reference is the user-selected clip path. Transcript is the exact
+    speech in that clip. Change saved selections only at the user's request.
+    Use the recommended starting variant when reverb_setup reports no saved quality."""
     from .tts import set_reverb_settings
 
     try:
@@ -437,9 +441,9 @@ def reverb_configure(
 
 @server.tool()
 def queue_announcement(text: str, track_id: int) -> str:
-    """Queue song introductions or track commentary without blocking.
-    Queue before playback; Refrain speaks at that track's next start. Each
-    announcement plays once. Use clear_announcements to cancel."""
+    """Queue a one-shot intro for a track ID from the library. Submit it before playback.
+    Returns when queued. Synthesis runs in the background and uses the first 500 characters.
+    Use announcement_status to check preparation and clear_announcements to cancel."""
     if not text.strip():
         return json.dumps({"error": "Announcement text cannot be empty"})
     if _lib().get(track_id) is None:
@@ -451,7 +455,10 @@ def queue_announcement(text: str, track_id: int) -> str:
 
 @server.tool()
 def queue_announcements(entries: list[dict]) -> str:
-    """Queue a batch of introductions. Each entry needs an integer track_id and nonempty text."""
+    """Queue one-shot intros in one request before starting playback. Each entry has a library
+    track_id (integer) and nonempty text (string). All entries are validated before queueing.
+    Returns one result per entry in input order. Synthesis runs in the background and uses the
+    first 500 characters of each intro."""
     for index, entry in enumerate(entries):
         track_id = entry.get("track_id")
         text = entry.get("text")
@@ -469,7 +476,8 @@ def queue_announcements(entries: list[dict]) -> str:
 
 @server.tool()
 def clear_announcements(track_id: int | None = None) -> str:
-    """Clear waiting announcements for one track or all tracks and return the count."""
+    """Clear waiting announcements for one track ID or omit it to clear all waiting announcements.
+    Returns the number cleared. An announcement already speaking continues."""
     response = _control({"action": "clear_announcements", "track_id": track_id})
     if "cleared" not in response and "error" not in response:
         response = {"error": "Refrain did not report how many announcements it cleared"}
@@ -478,14 +486,15 @@ def clear_announcements(track_id: int | None = None) -> str:
 
 @server.tool()
 def announcement_status() -> str:
-    """Report queued intros, preparation, and the track waiting to start."""
+    """Report pending announcement count, queued track IDs, synthesis and speaking status,
+    and the deferred track ID if a song is waiting for its intro."""
     return json.dumps(_control({"action": "announcement_status"}))
 
 
 @server.tool()
 def playback_status() -> str:
-    """Current track, playback state, position and remaining seconds.
-    Use announcement_status to check for a deferred start."""
+    """Read the MPRIS playback state, track metadata, and timing in seconds. If the player is
+    stopped after queueing intros, check announcement_status for a deferred start."""
     try:
         metadata = _mpris_get("Metadata")
         position = _mpris_get("Position") / 1_000_000
@@ -508,7 +517,9 @@ def playback_status() -> str:
 
 @server.tool()
 def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
-    """Start playing a playlist in the running app, replacing the queue."""
+    """Replace the playback queue with the playlist and select its first track. Shuffle=true
+    enables shuffle for subsequent tracks. Returns started or waiting_for_announcement.
+    Missing and empty playlists return an error. Use announcement_status while waiting."""
     response = _control({"action": "play_playlist", "playlist_id": playlist_id, "shuffle": shuffle})
     if "error" in response:
         return json.dumps(response)
@@ -519,8 +530,9 @@ def play_playlist(playlist_id: int, shuffle: bool = False) -> str:
 
 @server.tool()
 def play_tracks(track_ids: list[int]) -> str:
-    """Play an arbitrary ordered list of track IDs as the queue, without
-    needing to create a playlist first."""
+    """Replace the playback queue with the supplied library tracks in order, skipping unknown
+    IDs. The queued field counts IDs requested. Use playback_status and announcement_status
+    to check the resulting playback state."""
     return _control_result(
         {"action": "play_tracks", "track_ids": track_ids},
         {"queued": len(track_ids)},
