@@ -789,6 +789,8 @@ class MainWindow(QMainWindow):
             self.style().standardIcon(QStyle.SP_MediaPause if playing else QStyle.SP_MediaPlay)
         )
         status = {"playing": "Playing", "paused": "Paused"}.get(state, "Stopped")
+        if status == "Stopped" and self._deferred_track is not None:
+            self.mpris.clear_metadata()
         self.mpris.update_playback_status(status)
         if state == "ended":
             self._record_play()
@@ -1081,6 +1083,8 @@ class MainWindow(QMainWindow):
             return False
         self._deferred_track = track
         self._play_started = None
+        if self.mpris.playback_status == "Stopped":
+            self.mpris.clear_metadata()
         if pending:
             self.statusBar().showMessage("Preparing DJ announcement before playback…")
             return True

@@ -94,7 +94,6 @@ class MprisService:
         self._registration_ids = []
         self._owner_id = 0
         self._started = threading.Event()
-        self._track_id = "/org/mpris/MediaPlayer2/track/0"
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -292,9 +291,8 @@ class MprisService:
         """Publish track metadata from a :class:`refrain.tags.Tags`-like object."""
         from pathlib import Path
 
-        self._track_id = f"/org/mpris/MediaPlayer2/track/{track_id}"
         metadata = {
-            "mpris:trackid": GLib.Variant("o", self._track_id),
+            "mpris:trackid": GLib.Variant("o", f"/org/mpris/MediaPlayer2/track/{track_id}"),
             "mpris:length": GLib.Variant("x", int(tags.duration * 1_000_000)),
             "xesam:url": GLib.Variant("s", Path(path).as_uri()),
             "xesam:title": GLib.Variant("s", tags.title),
@@ -305,6 +303,13 @@ class MprisService:
             ),
             "xesam:genre": GLib.Variant("as", [tags.genre] if tags.genre else []),
         }
+        self._publish_metadata(metadata)
+
+    def clear_metadata(self):
+        if self.metadata:
+            self._publish_metadata({})
+
+    def _publish_metadata(self, metadata):
         self.metadata = metadata
         self._emit_properties_changed(
             "org.mpris.MediaPlayer2.Player", {"Metadata": GLib.Variant("a{sv}", metadata)}

@@ -10,8 +10,9 @@ import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
 
-from refrain import control
+from refrain import control, mcp_server
 from refrain.library import Library
+from refrain.mpris import MprisService
 from refrain.tags import Tags
 from refrain.ui import main_window
 from refrain.ui.main_window import MainWindow
@@ -205,3 +206,37 @@ def test_playlist_control_reports_deferred_start_with_modal_dialog(window, monke
     }
     assert replies[5] == {"cleared": 1}
     assert player.played == [track.path]
+
+
+def test_playback_status_clears_stale_metadata_while_waiting_for_intro(window, monkeypatch):
+    window, library, player = window
+    previous, upcoming, _ = library.tracks()
+    window.mpris = MprisService()
+    window.mpris.callbacks["get_position"] = lambda: int(player.position * 1_000_000)
+
+    def mpris_get(name):
+        return window.mpris._on_get_property(
+            None, None, None, "org.mpris.MediaPlayer2.Player", name
+        ).unpack()
+
+    monkeypatch.setattr(mcp_server, "_mpris_get", mpris_get)
+    monkeypatch.setattr(window, "_start_submitted_synthesis", lambda item: None)
+    window.play_track(previous)
+    window._on_state_changed("stopped")
+    assert json.loads(mcp_server.playback_status())["title"] == previous.title
+
+    window._on_control_command(
+        {"action": "queue_announcement", "track_id": upcoming.id, "text": "Coming up"}
+    )
+    assert window.play_track(upcoming, queue=[upcoming]) == {"state": "waiting_for_announcement"}
+    assert json.loads(mcp_server.playback_status()) == {
+        "status": "Stopped",
+        "title": "",
+        "artist": "",
+        "album": "",
+        "position_s": 0.0,
+        "duration_s": 0.0,
+        "remaining_s": 0.0,
+    }
+    assert window._on_control_command({"action": "clear_announcements"}) == {"cleared": 1}
+    assert json.loads(mcp_server.playback_status())["title"] == upcoming.title

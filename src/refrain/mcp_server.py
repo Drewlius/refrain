@@ -497,7 +497,7 @@ def playback_status() -> str:
     stopped after queueing intros, check announcement_status for a deferred start."""
     try:
         metadata = _mpris_get("Metadata")
-        position = _mpris_get("Position") / 1_000_000
+        position = _mpris_get("Position") / 1_000_000 if metadata else 0.0
         status = _mpris_get("PlaybackStatus")
     except Exception as exc:
         return json.dumps({"error": str(exc), "hint": "Is Refrain running?"})

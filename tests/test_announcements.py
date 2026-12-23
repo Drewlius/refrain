@@ -20,6 +20,7 @@ class Volume:
 class DummyWindow:
     def __init__(self):
         self.library = SimpleNamespace(get=lambda track_id: object())
+        self.mpris = SimpleNamespace(playback_status="Stopped", clear_metadata=lambda: None)
         self._pending_announcements = {}
         self._ready_announcements = {}
         self._synthesis_backlog = []
