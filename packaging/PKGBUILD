@@ -1,0 +1,49 @@
+# Maintainer: Julius Richburg <drewrichburg97@icloud.com>
+# AUR package name differs from upstream project name: "refrain" is taken
+# on the AUR by an unrelated project. Upstream: https://github.com/Drewlius/refrain
+_pkgname=refrain
+pkgname=re-frain
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="Local-first music library and player for Linux with a bundled local MCP server for an agent to be your DJ"
+arch=('any')
+url="https://github.com/Drewlius/refrain"
+license=('MIT')
+depends=(
+  'ffmpeg'
+  'mpv'
+  'pipewire'
+  'wireplumber'
+  'python'
+  'python-gobject'
+  'python-mcp'
+  'python-mpv'
+  'python-mutagen'
+  'python-soundfile'
+  'pyside6'
+)
+makedepends=(
+  'python-build'
+  'python-installer'
+  'python-setuptools'
+  'python-wheel'
+)
+optdepends=(
+  'piper-tts: Piper voices for DJ mode (available in AUR)'
+  'reverb-tts: voice-cloned DJ mode, not packaged, install with pip install reverb-tts'
+)
+source=("$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('8aeb583c73c9bd057a234f9e761c3409623ff28fef6cfd68097409d159b2649c')
+
+build() {
+  cd "$srcdir/$_pkgname-$pkgver"
+  python -m build --wheel --no-isolation --outdir dist
+}
+
+package() {
+  cd "$srcdir/$_pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 data/refrain.desktop "$pkgdir/usr/share/applications/refrain.desktop"
+  install -Dm644 data/refrain.metainfo.xml "$pkgdir/usr/share/metainfo/io.github.drewlius.refrain.metainfo.xml"
+  install -Dm644 src/refrain/refrain.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/refrain.svg"
+}
