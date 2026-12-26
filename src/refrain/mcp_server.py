@@ -1,11 +1,3 @@
-"""MCP server: let an AI search the library, build playlists, and control playback.
-
-Run with ``refrain-mcp`` (stdio transport). Library and playlist operations
-share Refrain's SQLite database and notify the running app through its local
-control socket. Playback control goes through MPRIS D-Bus. Starting the
-server launches the desktop app if it is not already running.
-"""
-
 import importlib.util
 import json
 import logging
