@@ -215,7 +215,7 @@ Use the Refrain MCP tools to create a 10 song playlist with a consistent theme. 
 ## Troubleshooting
 
 - **The agent cannot see Refrain tools:** check the absolute command path, run `opencode mcp list`, and use `/reload`. For other clients, reconnect the MCP server after changing its configuration.
-- **A tool says "Is Refrain running?":** the MCP server launches the GUI when it starts. Give it a few seconds, then try again.
+- **A tool says "Is Refrain running?":** open Refrain or ask the agent to call `start_app`. Wait for `app_status` to report ready, then try again.
 - **Reverb is not configured or announcements fail:** ask the agent to call `reverb_setup`. It reports what is missing and the exact setup steps, including the first-run runtime download.
 - **Piper is unavailable:** confirm that both the `.onnx` and `.onnx.json` files for your selected voice are in `~/.local/share/refrain/voices`.
 - **Reverb fails on its first run:** check your internet connection and disk space, then use **Test Voice** again after the model download finishes.

@@ -558,8 +558,6 @@ def _launch_gui():
 
 def main():
     logging.basicConfig(level=logging.WARNING)
-    if not json.loads(app_status()).get("running"):
-        _launch_gui()
     server.run(transport="stdio")
 
 

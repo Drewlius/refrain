@@ -2,13 +2,13 @@
 
 The AppImage hub test only proves the app starts. This script proves the
 feature that matters most works on a machine that has never run Refrain:
-it starts the AppImage as an MCP server with an isolated home, calls the
+it starts the player and MCP server with an isolated home, calls the
 ``announce`` tool, and checks that Reverb (not a fallback engine) actually
 synthesised speech at full level. First run downloads the Reverb runtime
 and model weights, so it needs network access and can take a while.
 
 Usage:
-    python3 packaging/verify-reverb.py Refrain-1.1.0-x86_64.AppImage
+    dbus-run-session -- python3 packaging/verify-reverb.py Refrain-1.1.0-x86_64.AppImage
 
 Options:
     --variant NAME   Reverb model variant to load (default: int8, the
@@ -25,6 +25,7 @@ Options:
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -199,22 +200,34 @@ def main():
         f"reverb\\variant={variant}\n"
     )
 
-    started = time.time()
-    client = McpClient([str(appimage), "--mcp"], env)
-    try:
-        client.request(
-            "initialize",
-            {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {},
-                "clientInfo": {"name": "verify-reverb", "version": "1.0"},
-            },
-        )
-        client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        print("MCP server started; calling announce (first run downloads Reverb)...")
-        result = client.call_tool("announce", {"text": text})
-    finally:
-        client.close()
+    with subprocess.Popen([str(appimage)], env=env, start_new_session=True) as player:
+        try:
+            client = McpClient([str(appimage), "--mcp"], env)
+            try:
+                client.request(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "verify-reverb", "version": "1.0"},
+                    },
+                )
+                client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                deadline = time.monotonic() + 30
+                while not (status := client.call_tool("app_status", {})).get("ready"):
+                    if player.poll() is not None or time.monotonic() >= deadline:
+                        return fail(f"Refrain did not become ready: {status}")
+                    time.sleep(0.25)
+                print("Refrain is ready; calling announce (first run downloads Reverb)...")
+                started = time.time()
+                result = client.call_tool("announce", {"text": text})
+            finally:
+                client.close()
+        finally:
+            try:
+                os.killpg(player.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
 
     if "error" in result:
         return fail(f"announce returned an error: {result['error']}")

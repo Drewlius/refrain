@@ -147,31 +147,16 @@ def test_immediate_announcement_uses_app_playback_and_restore(monkeypatch):
     ]
 
 
-def test_mcp_startup_launches_gui_only_when_app_is_absent(monkeypatch):
+def test_mcp_startup_runs_stdio_without_launching_gui(monkeypatch):
     launched = []
+    transports = []
+    monkeypatch.setattr(mcp_server, "_launch_gui", lambda: launched.append(True))
+    monkeypatch.setattr(mcp_server, "app_status", lambda: '{"running": false}')
+    monkeypatch.setattr(mcp_server.server, "run", lambda transport: transports.append(transport))
 
-    class FakePopen:
-        def __init__(self, command, **kwargs):
-            launched.append(command)
-
-    monkeypatch.setattr(mcp_server.subprocess, "Popen", FakePopen)
-    monkeypatch.setenv("APPIMAGE", "/home/user/Applications/Refrain.AppImage")
-    monkeypatch.setattr(mcp_server.server, "run", lambda transport: None)
-
-    running = {"value": False}
-
-    def status(name):
-        if running["value"]:
-            return "Paused"
-        raise RuntimeError("no app")
-
-    monkeypatch.setattr(mcp_server, "_mpris_get", status)
     mcp_server.main()
-    assert launched == [["/home/user/Applications/Refrain.AppImage"]]
 
-    running["value"] = True
-    launched.clear()
-    mcp_server.main()
+    assert transports == ["stdio"]
     assert launched == []
 
 
