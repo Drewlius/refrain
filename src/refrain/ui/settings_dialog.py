@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..dj import DJ_SETTINGS, dj_preferences
 from ..scrobbler import validate_token
 from ..theme import THEMES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, display_zoom, scaled
 from ..tts import available_piper_voices, current_piper_voice, pitch_semitones
@@ -70,7 +71,10 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         self.tabs = QTabWidget()
         layout.addWidget(self.tabs, 1)
-        self._add_tab("DJ Voice", QVBoxLayout()).addWidget(self._build_voice_group())
+        dj = self._add_tab("DJ Voice", QVBoxLayout())
+        dj.addWidget(self._build_dj_group())
+        dj.addWidget(self._build_voice_group())
+        dj.addStretch()
         display = self._add_tab("Display", QVBoxLayout())
         form = QFormLayout()
         self.theme = QComboBox()
@@ -170,6 +174,21 @@ class SettingsDialog(QDialog):
             widget.setEnabled(self.background_enabled.isChecked())
         self.background_enabled.toggled.connect(self.background_size.setEnabled)
         self.background_enabled.toggled.connect(self.background_opacity.setEnabled)
+        return group
+
+    def _build_dj_group(self):
+        group = QGroupBox("DJ Session")
+        form = QFormLayout(group)
+        preferences = dj_preferences(self.settings)
+        self.dj_fields = {}
+        for key, label, _, low, high in DJ_SETTINGS:
+            field = QSpinBox()
+            field.setRange(low, high)
+            field.setValue(preferences[key])
+            if key.endswith("_volume"):
+                field.setSuffix("%")
+            self.dj_fields[key] = field
+            form.addRow(label, field)
         return group
 
     def _build_voice_group(self):
@@ -279,6 +298,8 @@ class SettingsDialog(QDialog):
         self.test_button.setEnabled(False)
         self.test_result.setText("Preparing voice test…")
 
+        volume = self.dj_fields["voice_volume"].value()
+
         def work():
             try:
                 from ..tts import release_reverb, speak
@@ -287,6 +308,7 @@ class SettingsDialog(QDialog):
                     engine = speak(
                         "This is your Refrain DJ voice. Enjoy the music.",
                         status=self.voice_status.emit,
+                        volume=volume,
                     )
                 finally:
                     release_reverb()
@@ -333,5 +355,7 @@ class SettingsDialog(QDialog):
         self.settings.setValue("library/background_enabled", self.background_enabled.isChecked())
         self.settings.setValue("library/background_size", self.background_size.value())
         self.settings.setValue("library/background_opacity", self.background_opacity.value())
+        for key, field in self.dj_fields.items():
+            self.settings.setValue(f"dj/{key}", field.value())
         self._save_voice_settings()
         self.accept()

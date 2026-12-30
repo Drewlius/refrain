@@ -466,11 +466,11 @@ def play_wav(wav, volume=90):
     )
 
 
-def speak(text, engine=None, status=None):
+def speak(text, engine=None, status=None, volume=90):
     """Synthesize in an isolated process and play through PipeWire."""
     from .tts_worker import isolated_announcement
 
     used, wav, _duration = isolated_announcement(text, engine=engine, status=status)
     _report_status(status, "Playing voice test…")
-    play_wav(wav)
+    play_wav(wav, volume=volume)
     return used

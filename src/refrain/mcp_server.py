@@ -12,6 +12,7 @@ from gi.repository import Gio, GLib
 from mcp.server.mcpserver import MCPServer
 
 from .control import send_command
+from .dj import dj_preferences
 from .library import Library
 from .system_info import system_report
 
@@ -22,7 +23,10 @@ server = MCPServer(
     instructions=(
         "Search the local music library and manage MCP-owned playlists with or without "
         "the Refrain app open. Use app_status before sending playback or announcement commands. "
-        "Queue track intros before starting playback. If play_playlist returns "
+        "When asked to DJ, call dj_settings before building each session playlist. "
+        "Use the requested playlist size and announcement interval as defaults unless the user "
+        "specifies otherwise. Queue intros only at those positions before starting playback. "
+        "If play_playlist returns "
         "waiting_for_announcement, use announcement_status to follow the deferred start. "
         "Use announce for a one-off message."
     ),
@@ -307,6 +311,17 @@ def start_app() -> str:
         )
     error = _launch_gui()
     return json.dumps({"error": error} if error else {"state": "starting"})
+
+
+@server.tool()
+def dj_settings() -> str:
+    """Read the user's DJ session preferences before assembling a set.
+    Select playlist_size distinct tracks when available. At announcement_interval=1, queue an
+    opener and an intro for every track; for N > 1, queue the opener and an intro after every N
+    tracks. At 0, queue no automatic intros. Volume and ducking are applied by Refrain."""
+    from PySide6.QtCore import QSettings
+
+    return json.dumps(dj_preferences(QSettings("Refrain", "Refrain")))
 
 
 @server.tool()

@@ -82,7 +82,7 @@ def test_voice_test_does_not_use_ambiguous_download_load_message(monkeypatch):
     started = threading.Event()
     release = threading.Event()
 
-    def fake_speak(text, status=None):
+    def fake_speak(text, status=None, volume=90):
         started.set()
         release.wait(2)
         return "reverb"

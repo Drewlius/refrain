@@ -36,7 +36,8 @@ class DummyWindow:
         self._announcement_active = False
         self._announcement_speaking = False
         self._announcement_items = []
-        self._announcement_restore_volume = None
+        self._duck_amount = 0.0
+        self._dj_preferences = {"voice_volume": 75, "duck_volume": 25}
         self._announcement_ramp_duration = 0.75
         self._announcement_timeline = None
         self._prepared_transition = None
@@ -119,9 +120,9 @@ class ReadyWindow(DummyWindow):
     def _trigger_queued_announcements(self, track):
         MainWindow._trigger_queued_announcements(self, track)
 
-    def _ramp_volume(self, target, duration, callback=None):
-        self.ramps.append((self.volume.value(), target, duration))
-        self.volume.setValue(target)
+    def _ramp_duck(self, target, duration, callback=None):
+        self.ramps.append((self._duck_amount, target, duration))
+        self._duck_amount = target
         if callback:
             self.ramp_callbacks.append(callback)
 
@@ -176,7 +177,7 @@ def test_clear_announcements_by_track_and_all():
 def test_immediate_announcement_uses_u_shaped_volume_envelope(monkeypatch):
     callbacks = []
     played = []
-    monkeypatch.setattr(main_window, "play_wav", played.append)
+    monkeypatch.setattr(main_window, "play_wav", lambda wav, volume: played.append((wav, volume)))
     monkeypatch.setattr(
         main_window.QTimer,
         "singleShot",
@@ -188,13 +189,13 @@ def test_immediate_announcement_uses_u_shaped_volume_envelope(monkeypatch):
         window,
         {"action": "play_announcement", "wav": "/tmp/announcement.wav", "duration": 4.0},
     )
-    assert window.ramps[-1] == (100, 25, 1.0)
+    assert window.ramps[-1] == (0.0, 1.0, 1.0)
     assert played == []
 
     window.ramp_callbacks.pop()()
-    assert played == ["/tmp/announcement.wav"]
+    assert played == [("/tmp/announcement.wav", 75)]
     callbacks.pop()()
-    assert window.ramps[-1] == (25, 100, 1.0)
+    assert window.ramps[-1] == (1.0, 0.0, 1.0)
 
     window.ramp_callbacks.pop()()
     assert window.volume.value() == 100
@@ -273,7 +274,7 @@ def test_first_track_waits_for_submitted_announcement():
 def test_transition_ramp_starts_near_track_end_and_speaks_low(monkeypatch):
     callbacks = []
     played = []
-    monkeypatch.setattr(main_window, "play_wav", played.append)
+    monkeypatch.setattr(main_window, "play_wav", lambda wav, volume: played.append((wav, volume)))
     monkeypatch.setattr(
         main_window.QTimer,
         "singleShot",
@@ -287,9 +288,9 @@ def test_transition_ramp_starts_near_track_end_and_speaks_low(monkeypatch):
     assert window._transition is None
     MainWindow._maybe_start_transition(window, 9.0)
     assert window._transition["track_id"] == 2
-    assert window.volume.value() == 25
+    assert window._duck_amount == 1.0
 
     MainWindow._begin_announcement(window, window._transition["items"], already_ducked=True)
-    assert played == ["/tmp/2.wav"]
+    assert played == [("/tmp/2.wav", 75)]
     callbacks.pop()()
-    assert window.ramps[-1] == (25, 100, 1.0)
+    assert window.ramps[-1] == (1.0, 0.0, 1.0)

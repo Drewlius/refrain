@@ -61,6 +61,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__
 from ..control import ControlServer
+from ..dj import dj_preferences
 from ..library import Track
 from ..scrobbler import Scrobbler, qualifies_for_scrobble
 from ..tags import SUPPORTED_EXTENSIONS, read_tags, write_tags
@@ -201,6 +202,7 @@ class MainWindow(QMainWindow):
         self._current = None
         self._playback_history = []
         self._playback_future = []
+        self._restart_deadline = 0
         self._shuffle = False
         self._repeat = "None"  # None | All | One
         self._seeking = False
@@ -229,7 +231,8 @@ class MainWindow(QMainWindow):
         self._announcement_active = False
         self._announcement_speaking = False
         self._announcement_items = []
-        self._announcement_restore_volume = None
+        self._duck_amount = 0.0
+        self._dj_preferences = dj_preferences(self.settings)
         self._announcement_ramp_duration = 0.75
         self._announcement_timeline = None
         self._prepared_transition = None
@@ -522,14 +525,16 @@ class MainWindow(QMainWindow):
     def refresh_playlists(self):
         selected = self._view_playlist
         self.playlists_list.clear()
-        for playlist in self.library.playlists():
+        for playlist in self.library.playlists(user_only=True):
             item = QListWidgetItem(f"{playlist['name']}  ({playlist['count']})")
             item.setData(Qt.UserRole, playlist["id"])
             item.setToolTip(playlist["name"])
             self.playlists_list.addItem(item)
             if playlist["id"] == selected:
                 self.playlists_list.setCurrentItem(item)
-        if selected is not None and self.views.currentIndex() == 0:
+        if selected is not None and self.playlists_list.currentItem() is None:
+            self.show_view("tracks")
+        elif selected is not None:
             self.refresh_library()
 
     def new_playlist(self, name=None):
@@ -593,6 +598,8 @@ class MainWindow(QMainWindow):
                 self.settings.value("listenbrainz/enabled", True, type=bool),
             )
             self._apply_background_settings()
+            self._dj_preferences = dj_preferences(self.settings)
+            self._apply_output_volume()
             self._apply_zoom(display_zoom(self.settings))
         self.settings_dialog = None
         dialog.deleteLater()
@@ -906,7 +913,7 @@ class MainWindow(QMainWindow):
         if state == "ended":
             self._record_play()
             self.scrobbler.track_stopped()
-            if self._transition and not self._announcement_speaking:
+            if self._repeat != "One" and self._transition and not self._announcement_speaking:
                 self._begin_announcement(self._transition["items"], already_ducked=True)
             self.next_track(automatic=True)
 
@@ -1008,12 +1015,21 @@ class MainWindow(QMainWindow):
             self._start_next_queued_announcement()
         elif action == "play_playlist":
             playlist_id = command.get("playlist_id")
+            playlist = next(
+                (
+                    item
+                    for item in self.library.playlists(include_ownership=True)
+                    if item["id"] == playlist_id
+                ),
+                None,
+            )
+            if playlist is None:
+                return {"error": f"Unknown playlist ID: {playlist_id}"}
             tracks = self.library.playlist_tracks(playlist_id)
             if not tracks:
-                exists = any(playlist["id"] == playlist_id for playlist in self.library.playlists())
-                reason = "Playlist is empty" if exists else "Unknown playlist ID"
-                return {"error": f"{reason}: {playlist_id}"}
-            self.show_playlist(playlist_id)
+                return {"error": f"Playlist is empty: {playlist_id}"}
+            if not playlist["owned_by_mcp"]:
+                self.show_playlist(playlist_id)
             if command.get("shuffle"):
                 self.shuffle_button.setChecked(True)
             return self.play_track(tracks[0], queue=tracks, report_error=True)
@@ -1159,6 +1175,7 @@ class MainWindow(QMainWindow):
             self._playback_history.append(self._current)
             self._playback_future.clear()
         self._current = track
+        self._restart_deadline = 0
         self._record_play()
         self._play_started = (track, time.monotonic())
         self.scrobbler.track_stopped()
@@ -1374,7 +1391,7 @@ class MainWindow(QMainWindow):
         self._prepare_next_announcement()
 
     def _next_sequential_track(self):
-        if self._shuffle or self._current is None:
+        if self._repeat == "One" or self._shuffle or self._current is None:
             return None
         index = self._queue_index()
         if index is None:
@@ -1479,38 +1496,27 @@ class MainWindow(QMainWindow):
         self._transition = prepared
         self._prepared_transition = None
         self._announcement_active = True
-        self._announcement_restore_volume = self.volume.value()
-        self._ramp_volume(min(self.volume.value(), 25), ramp)
+        self._ramp_duck(1.0, ramp)
 
     def _begin_announcement(self, items, already_ducked=False):
         self._announcement_active = True
         self._announcement_speaking = True
         self._announcement_items = list(items)
-        if self._announcement_restore_volume is None:
-            self._announcement_restore_volume = self.volume.value()
         duration = sum(item["duration"] for item in items)
         ramp = self._announcement_ramp_seconds(duration)
         self._announcement_ramp_duration = ramp
         if already_ducked:
-            self._ramp_volume(min(self._announcement_restore_volume, 25), 0)
+            self._ramp_duck(1.0, 0)
             self._speak_next_announcement()
         else:
-            self._ramp_volume(
-                min(self._announcement_restore_volume, 25),
-                ramp,
-                self._speak_next_announcement,
-            )
+            self._ramp_duck(1.0, ramp, self._speak_next_announcement)
 
     def _speak_next_announcement(self):
         if not self._announcement_items:
-            self._ramp_volume(
-                self._announcement_restore_volume,
-                self._announcement_ramp_duration,
-                self._complete_announcement,
-            )
+            self._ramp_duck(0.0, self._announcement_ramp_duration, self._complete_announcement)
             return
         item = self._announcement_items.pop(0)
-        play_wav(item["wav"])
+        play_wav(item["wav"], volume=self._dj_preferences["voice_volume"])
         QTimer.singleShot(
             int((item["duration"] + 0.35) * 1000),
             self._finish_queued_announcement,
@@ -1523,7 +1529,6 @@ class MainWindow(QMainWindow):
         self._announcement_active = False
         self._announcement_speaking = False
         self._announcement_items = []
-        self._announcement_restore_volume = None
         self._transition = None
         if self._deferred_track is not None:
             self._start_deferred_track()
@@ -1533,26 +1538,27 @@ class MainWindow(QMainWindow):
         self._start_next_queued_announcement()
         self._prepare_next_announcement()
 
-    def _ramp_volume(self, target, duration, callback=None):
+    def _ramp_duck(self, target, duration, callback=None):
         if self._announcement_timeline is not None:
             self._announcement_timeline.stop()
             self._announcement_timeline.deleteLater()
             self._announcement_timeline = None
-        start = self.volume.value()
+        start = self._duck_amount
         if duration <= 0 or start == target:
-            self.volume.setValue(target)
+            self._set_duck_amount(target)
             if callback:
                 callback()
             return
         timeline = QTimeLine(max(100, int(duration * 1000)), self)
         timeline.setEasingCurve(QEasingCurve.InOutSine)
         timeline.valueChanged.connect(
-            lambda value: self.volume.setValue(round(start + (target - start) * value))
+            lambda value: self._set_duck_amount(start + (target - start) * value)
         )
 
         def finished():
-            self.volume.setValue(target)
+            self._set_duck_amount(target)
             self._announcement_timeline = None
+            timeline.deleteLater()
             if callback:
                 callback()
 
@@ -1570,9 +1576,7 @@ class MainWindow(QMainWindow):
         self._announcement_active = False
         self._announcement_speaking = False
         self._announcement_items = []
-        if self._announcement_restore_volume is not None:
-            self.volume.setValue(self._announcement_restore_volume)
-            self._announcement_restore_volume = None
+        self._set_duck_amount(0.0)
 
     def _queued_announcement_items(self):
         items = list(self._announcement_backlog)
@@ -1661,8 +1665,8 @@ class MainWindow(QMainWindow):
         if not self._queue or self._current is None:
             return
         if automatic and self._repeat == "One":
-            self.player.seek(0)
-            self.player.pause(False)
+            self._set_repeat("None")
+            self.play_track(self._current, record_history=False)
             return
         if self._playback_future:
             track = self._playback_future.pop()
@@ -1673,6 +1677,8 @@ class MainWindow(QMainWindow):
             candidates = [t for t in self._queue if t.path != self._current.path]
             if candidates:
                 self.play_track(random.choice(candidates))
+            elif self._repeat == "All":
+                self.play_track(self._current, record_history=False)
             return
         index = self._queue_index()
         if index is None:
@@ -1686,7 +1692,14 @@ class MainWindow(QMainWindow):
             self.mpris.update_playback_status("Stopped")
 
     def previous_track(self):
-        if self._current is None or not self._playback_history:
+        if self._current is None:
+            return
+        now = time.monotonic()
+        if self.player.current_path and self.player.position > 5 and now >= self._restart_deadline:
+            self._seek_to(0)
+            self._restart_deadline = now + 5
+            return
+        if not self._playback_history:
             return
         track = self._playback_history.pop()
         self._playback_future.append(self._current)
@@ -1699,12 +1712,22 @@ class MainWindow(QMainWindow):
             self._seek_to(self.seek.value() / 1000 * duration)
 
     def _seek_to(self, seconds):
+        self._restart_deadline = 0
         self.player.seek(seconds)
         self.time_label.setText(format_duration(seconds))
         self.mpris.emit_seeked(int(seconds * 1_000_000))
 
+    def _set_duck_amount(self, amount):
+        self._duck_amount = amount
+        self._apply_output_volume()
+
+    def _apply_output_volume(self):
+        volume = self.volume.value()
+        reduction = max(0, volume - self._dj_preferences["duck_volume"])
+        self.player.set_volume(volume - self._duck_amount * reduction)
+
     def _volume_changed(self, value):
-        self.player.set_volume(value)
+        self._apply_output_volume()
         self.mpris.update_volume(value / 100.0)
         self.settings.setValue("volume", value)
 
@@ -1714,13 +1737,34 @@ class MainWindow(QMainWindow):
 
     def _cycle_repeat(self):
         order = ["None", "All", "One"]
-        self._repeat = order[(order.index(self._repeat) + 1) % len(order)]
+        self._set_repeat(order[(order.index(self._repeat) + 1) % len(order)])
+
+    def _set_repeat(self, repeat):
+        self._repeat = repeat
         self.repeat_button.setText(
             {"None": "Repeat", "All": "Repeat All", "One": "Repeat One"}[self._repeat]
         )
         self.repeat_button.setFixedWidth(scaled(76 if self._repeat == "None" else 96, self._zoom))
-        self.repeat_button.setChecked(self._repeat != "None")
-        self.repeat_button.setToolTip(f"Repeat: {self._repeat}")
+        self.repeat_button.setChecked(repeat == "All")
+        self.repeat_button.setProperty("repeatOnce", repeat == "One")
+        self.repeat_button.style().unpolish(self.repeat_button)
+        self.repeat_button.style().polish(self.repeat_button)
+        self.repeat_button.setToolTip(
+            {"None": "Repeat: Off", "All": "Repeat the queue", "One": "Repeat this track once"}[
+                repeat
+            ]
+        )
+        if repeat == "One" and not self._announcement_speaking:
+            if self._transition:
+                self._cancel_transition()
+            if self._prepared_transition:
+                track_id = self._prepared_transition["track_id"]
+                self._ready_announcements.setdefault(track_id, []).extend(
+                    self._prepared_transition["items"]
+                )
+                self._prepared_transition = None
+        elif repeat != "One":
+            self._prepare_next_announcement()
         self.mpris.update_loop_status(
             {"None": "None", "All": "Playlist", "One": "Track"}[self._repeat]
         )
@@ -1782,7 +1826,7 @@ class MainWindow(QMainWindow):
             )
             menu.addAction("Copy Path", lambda: self._copy_track_path(track))
             add_menu = menu.addMenu("Add to Playlist")
-            for playlist in self.library.playlists():
+            for playlist in self.library.playlists(user_only=True):
                 add_menu.addAction(
                     playlist["name"],
                     lambda checked=False, pid=playlist["id"]: self._add_to_playlist(

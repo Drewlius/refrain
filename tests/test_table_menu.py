@@ -56,7 +56,7 @@ def test_track_menu_has_path_actions():
     window._add_to_playlist = lambda *args: None
     window._add_to_new_playlist = lambda track: None
     window._remove_from_library = lambda track: None
-    window.library = SimpleNamespace(playlists=list)
+    window.library = SimpleNamespace(playlists=lambda **kwargs: [])
 
     menu = MainWindow._build_table_menu(window, QPoint())
 

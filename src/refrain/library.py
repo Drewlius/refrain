@@ -452,14 +452,16 @@ class Library:
             cursor = self._conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
             return bool(cursor.rowcount)
 
-    def playlists(self, *, include_ownership=False):
+    def playlists(self, *, include_ownership=False, user_only=False):
         with self._lock:
             rows = self._conn.execute(
                 """
                 SELECT p.id, p.name, p.owned_by_mcp, COUNT(i.track_id) AS count
                 FROM playlists p LEFT JOIN playlist_items i ON i.playlist_id = p.id
+                WHERE NOT ? OR p.owned_by_mcp = 0
                 GROUP BY p.id ORDER BY p.name COLLATE NOCASE
-                """
+                """,
+                (user_only,),
             ).fetchall()
         playlists = [{"id": row["id"], "name": row["name"], "count": row["count"]} for row in rows]
         if include_ownership:

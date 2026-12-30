@@ -132,6 +132,9 @@ QPushButton#transportToggle:hover {{ background: {alt}; color: {text}; }}
 QPushButton#transportToggle:checked {{
     background: {accent}; color: {accent_text}; border-color: {accent}; font-weight: 700;
 }}
+QPushButton#transportToggle[repeatOnce="true"] {{
+    border-color: {accent}; color: {accent};
+}}
 QLabel#emptyState {{ color: {subtext}; font-size: 16px; }}
 QListWidget#albumGrid {{ background: {window}; border: none; }}
 QListWidget#albumGrid::item {{
