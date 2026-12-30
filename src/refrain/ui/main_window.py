@@ -1,6 +1,7 @@
 """Refrain main window: library view, playback bar, tray, MPRIS bridge."""
 
 import logging
+import math
 import multiprocessing
 import random
 import re
@@ -20,6 +21,7 @@ from PySide6.QtCore import (
     QObject,
     QParallelAnimationGroup,
     QPoint,
+    QPointF,
     QPropertyAnimation,
     QRunnable,
     QSize,
@@ -38,6 +40,7 @@ from PySide6.QtGui import (
     QGuiApplication,
     QIcon,
     QPainter,
+    QPainterPath,
     QPalette,
     QPen,
     QPixmap,
@@ -155,20 +158,64 @@ def themed_side_icon(kind, color, size=24):
         for x, top in ((5, 12), (10, 6), (15, 15), (20, 9)):
             painter.drawRoundedRect(x - 1, top, 3, 20 - top, 1, 1)
     elif kind == "settings":
-        painter.drawEllipse(9, 9, 6, 6)
-        for x1, y1, x2, y2 in (
-            (12, 3, 12, 10),
-            (12, 14, 12, 21),
-            (3, 12, 10, 12),
-            (14, 12, 21, 12),
-            (6, 6, 10, 10),
-            (14, 14, 18, 18),
-            (18, 6, 14, 10),
-            (10, 14, 6, 18),
-        ):
-            painter.drawLine(x1, y1, x2, y2)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        gear = QPainterPath()
+        for tooth in range(8):
+            base = tooth * 45
+            for offset, radius in ((-20, 7.0), (-11, 9.6), (11, 9.6), (20, 7.0)):
+                angle = math.radians(base + offset - 90)
+                point = QPointF(12 + radius * math.cos(angle), 12 + radius * math.sin(angle))
+                if tooth == 0 and offset == -20:
+                    gear.moveTo(point)
+                else:
+                    gear.lineTo(point)
+        gear.closeSubpath()
+        gear.addEllipse(QPointF(12, 12), 3.0, 3.0)
+        gear.setFillRule(Qt.OddEvenFill)
+        painter.drawPath(gear)
     painter.end()
     return QIcon(pixmap)
+
+
+def _transport_pixmap(kind, color, filled, size=28):
+    pixmap = QPixmap(size, size)
+    pixmap.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(color))
+    pen.setWidthF(2.2)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(QColor(color) if filled else Qt.NoBrush)
+    center = size / 2
+    if kind == "plus":
+        arm = size * 0.30
+        painter.drawLine(int(center - arm), int(center), int(center + arm), int(center))
+        painter.drawLine(int(center), int(center - arm), int(center), int(center + arm))
+    elif kind == "heart":
+        unit = size / 24
+        path = QPainterPath()
+        path.moveTo(12 * unit, 20 * unit)
+        path.cubicTo(5 * unit, 14 * unit, 4 * unit, 11 * unit, 4 * unit, 9 * unit)
+        path.cubicTo(4 * unit, 6 * unit, 6 * unit, 4.5 * unit, 8 * unit, 4.5 * unit)
+        path.cubicTo(10 * unit, 4.5 * unit, 11.5 * unit, 5.5 * unit, 12 * unit, 7 * unit)
+        path.cubicTo(12.5 * unit, 5.5 * unit, 14 * unit, 4.5 * unit, 16 * unit, 4.5 * unit)
+        path.cubicTo(18 * unit, 4.5 * unit, 20 * unit, 6 * unit, 20 * unit, 9 * unit)
+        path.cubicTo(20 * unit, 11 * unit, 19 * unit, 14 * unit, 12 * unit, 20 * unit)
+        painter.drawPath(path)
+    painter.end()
+    return pixmap
+
+
+def transport_icon(kind, color, active_color, size=28):
+    icon = QIcon()
+    icon.addPixmap(_transport_pixmap(kind, color, False, size), QIcon.Normal, QIcon.Off)
+    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Normal, QIcon.On)
+    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Active, QIcon.Off)
+    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Active, QIcon.On)
+    return icon
 
 
 class TracksModel(QAbstractTableModel):
@@ -392,6 +439,7 @@ class MainWindow(QMainWindow):
 
         logo = QLabel("♪  Refrain")
         logo.setObjectName("appLogo")
+        logo.setAlignment(Qt.AlignCenter)
         side.addWidget(logo)
         side.addSpacing(18)
         self.logo_spacing = side.itemAt(side.count() - 1)
@@ -452,7 +500,8 @@ class MainWindow(QMainWindow):
         footer.setObjectName("sideFooter")
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(6, 6, 6, 6)
-        footer_layout.setSpacing(6)
+        footer_layout.setSpacing(14)
+        footer_layout.addStretch(1)
         self.side_action_buttons = {}
         for kind, tooltip, slot in [
             ("folder", "Add Folder…", self.add_folder),
@@ -638,6 +687,18 @@ class MainWindow(QMainWindow):
             button.setIcon(themed_side_icon(kind, color, max(24, size)))
             button.setIconSize(QSize(size, size))
 
+    def _refresh_transport_icons(self, size=26):
+        palette = self.app.palette()
+        color = palette.color(QPalette.Highlight)
+        active = palette.color(QPalette.HighlightedText)
+        for kind, button in (
+            ("plus", getattr(self, "quick_add_button", None)),
+            ("heart", getattr(self, "favorite_button", None)),
+        ):
+            if button is not None:
+                button.setIcon(transport_icon(kind, color, active, max(28, size)))
+                button.setIconSize(QSize(size, size))
+
     def _apply_zoom(self, value):
         previous = self._zoom
         self._zoom = value
@@ -679,8 +740,9 @@ class MainWindow(QMainWindow):
         for button in (self.prev_button, self.play_button, self.next_button):
             button.setIconSize(QSize(scale(16), scale(16)))
         self.repeat_button.setFixedSize(scale(76 if self._repeat == "None" else 96), scale(30))
-        self.quick_add_button.setFixedSize(scale(30), scale(30))
-        self.favorite_button.setFixedSize(scale(38), scale(30))
+        self.quick_add_button.setFixedSize(scale(38), scale(38))
+        self.favorite_button.setFixedSize(scale(38), scale(38))
+        self._refresh_transport_icons(scale(26))
         self.volume_icon.setPixmap(
             self.style().standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(scale(18), scale(18)))
         )
@@ -965,10 +1027,11 @@ class MainWindow(QMainWindow):
         transport_row = QHBoxLayout()
         transport_row.setSpacing(6)
 
-        self.quick_add_button = QPushButton("+")
+        self.quick_add_button = QPushButton()
         self.quick_add_button.setObjectName("quickAddButton")
         self.quick_add_button.setToolTip("Add current track to playlist")
-        self.quick_add_button.setFixedSize(30, 30)
+        self.quick_add_button.setFixedSize(38, 38)
+        self.quick_add_button.setIconSize(QSize(26, 26))
         self.quick_add_button.clicked.connect(self._show_quick_add_playlist)
         transport_row.addWidget(self.quick_add_button)
 
@@ -1003,13 +1066,16 @@ class MainWindow(QMainWindow):
         self.repeat_button.clicked.connect(self._cycle_repeat)
         transport_row.addWidget(self.repeat_button)
 
-        self.favorite_button = QPushButton("♡")
+        self.favorite_button = QPushButton()
         self.favorite_button.setObjectName("favoriteButton")
         self.favorite_button.setToolTip("Add current track to Favorites")
-        self.favorite_button.setFixedSize(38, 30)
+        self.favorite_button.setFixedSize(38, 38)
+        self.favorite_button.setIconSize(QSize(26, 26))
         self.favorite_button.setCheckable(True)
         self.favorite_button.clicked.connect(self._toggle_favorite)
         transport_row.addWidget(self.favorite_button)
+        if hasattr(self, "_refresh_transport_icons"):
+            self._refresh_transport_icons()
         transport.addLayout(transport_row)
 
         feedback = getattr(self, "playlist_feedback", None)
@@ -2047,7 +2113,7 @@ class MainWindow(QMainWindow):
         button.blockSignals(True)
         button.setChecked(active)
         button.blockSignals(False)
-        button.setText("♥" if active else "♡")
+        button.setText("")
         button.setEnabled(track is not None and bool(track.id))
         button.setToolTip(
             "Remove current track from Favorites" if active else "Add current track to Favorites"

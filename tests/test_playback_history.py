@@ -534,7 +534,9 @@ def test_favorites_heart_and_persistent_nav_entry(window):
     window._toggle_favorite()
     assert library.is_favorite(track.id)
     assert window.favorite_button.isChecked()
-    assert window.favorite_button.text() == "♥"
+    assert window.favorite_button.text() == ""
+    assert not window.favorite_button.icon().isNull()
+    assert not window.quick_add_button.icon().isNull()
     assert "Favorites" in window.playlist_feedback.text()
 
     window.show_view("favorites")
@@ -582,6 +584,11 @@ def test_sidebar_bottom_actions_are_themed_icons(window):
     assert window.side_footer.objectName() == "sideFooter"
     assert window.new_playlist_button.text() == "+"
     assert window.new_playlist_button.toolTip() == "New playlist"
+    window.show()
+    _app.processEvents()
+    buttons = list(window.side_action_buttons.values())
+    group_center = (buttons[0].geometry().left() + buttons[-1].geometry().right()) / 2
+    assert abs(group_center - window.side_footer.width() / 2) <= 2
 
 
 def test_announcement_ducks_music_around_a_constant_voice_level(window, monkeypatch):
