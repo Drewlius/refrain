@@ -1,7 +1,50 @@
 """Theme support: follow the desktop session or pick a built-in theme."""
 
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import QProxyStyle, QStyle
+
+ZOOM_MIN = 75
+ZOOM_MAX = 175
+ZOOM_STEP = 5
+
+
+def display_zoom(settings):
+    return max(ZOOM_MIN, min(ZOOM_MAX, settings.value("display/zoom", 100, type=int)))
+
+
+def scaled(pixels, zoom):
+    return round(pixels * zoom / 100)
+
+
+class _DisplayStyle(QProxyStyle):
+    _metrics = (
+        QStyle.PM_ButtonIconSize,
+        QStyle.PM_DefaultFrameWidth,
+        QStyle.PM_LayoutBottomMargin,
+        QStyle.PM_LayoutHorizontalSpacing,
+        QStyle.PM_LayoutLeftMargin,
+        QStyle.PM_LayoutRightMargin,
+        QStyle.PM_LayoutTopMargin,
+        QStyle.PM_LayoutVerticalSpacing,
+        QStyle.PM_MenuBarHMargin,
+        QStyle.PM_MenuBarItemSpacing,
+        QStyle.PM_MenuBarVMargin,
+        QStyle.PM_SmallIconSize,
+        QStyle.PM_TabBarTabHSpace,
+        QStyle.PM_TabBarTabVSpace,
+    )
+
+    def __init__(self, zoom):
+        super().__init__("Fusion")
+        self.zoom = zoom
+
+    def pixelMetric(self, metric, option=None, widget=None):
+        size = super().pixelMetric(metric, option, widget)
+        return max(1, scaled(size, self.zoom)) if metric in self._metrics and size > 0 else size
+
 
 THEMES = ["System", "Refrain Dark", "Refrain Light", "Catppuccin Mocha", "Nord"]
 
@@ -173,9 +216,13 @@ def _is_system_dark():
     return hints.colorScheme() == Qt.ColorScheme.Dark
 
 
-def apply_theme(app, name):
+def apply_theme(app, name, zoom=None):
     """Apply a theme by name.  ``System`` follows the desktop light/dark scheme."""
-    app.setStyle("Fusion")
+    if zoom is None:
+        zoom = display_zoom(app.settings)
+    if getattr(app, "_style_zoom", None) != zoom:
+        app.setStyle(_DisplayStyle(zoom))
+        app._style_zoom = zoom
     if name == "System":
         colors = _DARK if _is_system_dark() else _LIGHT
     else:
@@ -186,4 +233,5 @@ def apply_theme(app, name):
             "Nord": _NORD,
         }.get(name, _DARK)
     app.setPalette(_palette(colors))
-    app.setStyleSheet(_QSS.format(**colors))
+    stylesheet = _QSS.format(**colors)
+    app.setStyleSheet(re.sub(r"(-?\d+)px", lambda m: f"{scaled(int(m[1]), zoom)}px", stylesheet))

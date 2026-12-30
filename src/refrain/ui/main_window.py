@@ -32,7 +32,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -49,6 +48,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -56,18 +56,19 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
-from .. import APP_NAME
+from .. import APP_NAME, __version__
 from ..control import ControlServer
 from ..library import Track
 from ..scrobbler import Scrobbler, qualifies_for_scrobble
-from ..tags import read_tags, write_tags
-from ..theme import THEMES, apply_theme
+from ..tags import SUPPORTED_EXTENSIONS, read_tags, write_tags
+from ..theme import ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, apply_theme, display_zoom, scaled
 from ..tts import play_wav, release_reverb, synthesize_announcement
 from .covers import cover_image, cover_pixmap, cover_source, fallback_icon
 from .eq_dialog import EqualizerDialog
-from .settings_dialog import SettingsDialog
+from .settings_dialog import SettingsDialog, ZoomControl
 from .tag_editor import TagEditorDialog
 from .track_table import TrackTableView
 
@@ -241,7 +242,9 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle(APP_NAME)
         self.resize(1100, 700)
+        self._zoom = 100
         self._build_ui()
+        self._build_menu()
         self._build_tray()
         self._wire_events()
         self._restore_settings()
@@ -260,10 +263,9 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
 
         # ------------------------------------------------------------- sidebar
-        sidebar = QFrame()
+        self.sidebar = sidebar = QFrame()
         sidebar.setObjectName("sideBar")
-        sidebar.setFixedWidth(220)
-        side = QVBoxLayout(sidebar)
+        self.side_layout = side = QVBoxLayout(sidebar)
         side.setContentsMargins(14, 18, 14, 14)
         side.setSpacing(4)
 
@@ -271,6 +273,7 @@ class MainWindow(QMainWindow):
         logo.setObjectName("appLogo")
         side.addWidget(logo)
         side.addSpacing(18)
+        self.logo_spacing = side.itemAt(side.count() - 1)
 
         self._nav_buttons = {}
         self._nav_group = QButtonGroup(self)
@@ -292,11 +295,12 @@ class MainWindow(QMainWindow):
         self._nav_buttons["tracks"].setChecked(True)
 
         side.addSpacing(16)
+        self.playlist_spacing = side.itemAt(side.count() - 1)
         playlists_header = QHBoxLayout()
         playlists_label = QLabel("Playlists")
         playlists_label.setObjectName("sideSection")
         playlists_header.addWidget(playlists_label)
-        new_playlist = QPushButton("+")
+        self.new_playlist_button = new_playlist = QPushButton("+")
         new_playlist.setObjectName("sideAction")
         new_playlist.setFixedWidth(28)
         new_playlist.setToolTip("New playlist")
@@ -330,18 +334,15 @@ class MainWindow(QMainWindow):
             button.setObjectName("sideAction")
             button.clicked.connect(slot)
             side.addWidget(button)
-        side.addSpacing(8)
-        theme_row = QHBoxLayout()
-        theme_row.addWidget(QLabel("Theme"))
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems(THEMES)
-        self.theme_combo.currentTextChanged.connect(self._theme_changed)
-        theme_row.addWidget(self.theme_combo, 1)
-        side.addLayout(theme_row)
-        root.addWidget(sidebar)
+        self.sidebar_scroll = QScrollArea()
+        self.sidebar_scroll.setFrameShape(QFrame.NoFrame)
+        self.sidebar_scroll.setWidgetResizable(True)
+        self.sidebar_scroll.setWidget(sidebar)
+        self.sidebar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        root.addWidget(self.sidebar_scroll)
 
         # ------------------------------------------------------------- content
-        content = QVBoxLayout()
+        self.content_layout = content = QVBoxLayout()
         content.setContentsMargins(16, 12, 16, 0)
         content.setSpacing(10)
 
@@ -350,6 +351,10 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_library)
         content.addWidget(self.search)
+        self.import_button = QPushButton("Select a music folder to scan…")
+        self.import_button.setObjectName("accentButton")
+        self.import_button.clicked.connect(self.add_folder)
+        content.addWidget(self.import_button)
 
         self.model = TracksModel(self)
         self.table = TrackTableView()
@@ -374,9 +379,7 @@ class MainWindow(QMainWindow):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._table_menu)
 
-        self.empty_label = QLabel(
-            "No tracks here yet.\nUse Add Folder… to import your music.", self.table.viewport()
-        )
+        self.empty_label = QLabel("No tracks to show.", self.table.viewport())
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setVisible(False)
@@ -409,10 +412,102 @@ class MainWindow(QMainWindow):
         self.views.addWidget(self.recent_list)
         content.addWidget(self.views, 1)
 
-        content.addLayout(self._build_player_bar())
+        self.player_layout = self._build_player_bar()
+        content.addLayout(self.player_layout)
         root.addLayout(content, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Add a folder to get started.")
+
+    def _build_menu(self):
+        menu_bar = self.menuBar()
+        menu_bar.setNativeMenuBar(False)
+        file_menu = menu_bar.addMenu("&File")
+        file_menu.addAction("Add Folder…", self.add_folder)
+        file_menu.addAction("Add Files…", self.add_files)
+        file_menu.addAction("Rescan Library", self.rescan)
+        file_menu.addAction("New Playlist…", self.new_playlist)
+        file_menu.addSeparator()
+        file_menu.addAction("Quit", self.quit_app, "Ctrl+Q")
+
+        edit_menu = menu_bar.addMenu("&Edit")
+        edit_menu.addAction("Settings…", self.show_settings, "Ctrl+,")
+        edit_menu.addAction("Equalizer…", self.show_equalizer)
+
+        view_menu = menu_bar.addMenu("&View")
+        for key, button in self._nav_buttons.items():
+            view_menu.addAction(button.text(), lambda checked=False, key=key: self.show_view(key))
+        view_menu.addSeparator()
+        zoom_action = QWidgetAction(view_menu)
+        self.menu_zoom = ZoomControl(display_zoom(self.settings))
+        self.menu_zoom.changed.connect(self._save_zoom)
+        zoom_action.setDefaultWidget(self.menu_zoom)
+        view_menu.addAction(zoom_action)
+        view_menu.addAction("Zoom In", lambda: self._save_zoom(self._zoom + ZOOM_STEP), "Ctrl++")
+        view_menu.addAction("Zoom Out", lambda: self._save_zoom(self._zoom - ZOOM_STEP), "Ctrl+-")
+        view_menu.addAction("Reset Zoom", lambda: self._save_zoom(100), "Ctrl+0")
+
+        help_menu = menu_bar.addMenu("&Help")
+        help_menu.addAction(
+            "About Refrain",
+            lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}"),
+        )
+
+    def _save_zoom(self, value):
+        value = max(ZOOM_MIN, min(ZOOM_MAX, value))
+        self.settings.setValue("display/zoom", value)
+        self._apply_zoom(value)
+
+    def _apply_zoom(self, value):
+        previous = self._zoom
+        self._zoom = value
+        apply_theme(self.app, self.settings.value("theme", "System"), value)
+        self.menu_zoom.blockSignals(True)
+        self.menu_zoom.set_value(value)
+        self.menu_zoom.blockSignals(False)
+        self.menu_zoom.setMinimumWidth(scaled(200, value))
+
+        def scale(pixels):
+            return scaled(pixels, value)
+
+        self.sidebar_scroll.setFixedWidth(scale(220))
+        self.side_layout.setContentsMargins(scale(14), scale(18), scale(14), scale(14))
+        self.side_layout.setSpacing(scale(4))
+        self.logo_spacing.changeSize(0, scale(18))
+        self.playlist_spacing.changeSize(0, scale(16))
+        self.new_playlist_button.setFixedWidth(scale(28))
+        self.playlists_list.setMaximumHeight(scale(180))
+        self.content_layout.setContentsMargins(scale(16), scale(12), scale(16), 0)
+        self.content_layout.setSpacing(scale(10))
+        self.table.verticalHeader().setDefaultSectionSize(scale(32))
+        self.albums_grid.setIconSize(QSize(scale(150), scale(150)))
+        self.albums_grid.setGridSize(QSize(scale(186), scale(216)))
+        self.albums_grid.setSpacing(scale(6))
+        self.artists_list.setIconSize(QSize(scale(40), scale(40)))
+        self.player_layout.setContentsMargins(0, scale(4), 0, scale(8))
+        self.cover_label.setFixedSize(scale(56), scale(56))
+        self.shuffle_button.setFixedSize(scale(76), scale(30))
+        self.play_button.setFixedSize(scale(46), scale(46))
+        for button in (self.prev_button, self.next_button):
+            button.setFixedSize(scale(38), scale(38))
+        for button in (self.prev_button, self.play_button, self.next_button):
+            button.setIconSize(QSize(scale(16), scale(16)))
+        self.repeat_button.setFixedSize(scale(76 if self._repeat == "None" else 96), scale(30))
+        self.volume_icon.setPixmap(
+            self.style().standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(scale(18), scale(18)))
+        )
+        self.volume.setFixedWidth(scale(120))
+        self.cover_spacing.changeSize(scale(6), 0)
+        self.volume_spacing.changeSize(scale(16), 0)
+        self.side_layout.invalidate()
+        self.player_layout.itemAt(1).layout().invalidate()
+        if previous != value:
+            self._cancel_cover_animation()
+            if self._current is not None:
+                self.cover_label.setPixmap(
+                    cover_pixmap(
+                        self._current.path, self._current.album or self._current.title, scale(56)
+                    )
+                )
 
     def show_view(self, key):
         self._cancel_cover_animation()
@@ -480,13 +575,27 @@ class MainWindow(QMainWindow):
         self.refresh_playlists()
 
     def show_settings(self):
-        dialog = SettingsDialog(self.settings, self)
+        self.settings_dialog = dialog = SettingsDialog(
+            self.settings,
+            self,
+            library_actions=(
+                ("Add Folder…", self.add_folder),
+                ("Add Files…", self.add_files),
+                ("Rescan Folders and Files", self.rescan),
+                ("Manage Excluded Files…", self._show_excluded_files),
+                ("Reset All ‘Don’t Ask Again’ Prompts", self._reset_library_prompts),
+            ),
+        )
+        dialog.zoom_changed.connect(self._apply_zoom)
         if dialog.exec():
             self.scrobbler.configure(
                 self.settings.value("listenbrainz/token", ""),
                 self.settings.value("listenbrainz/enabled", True, type=bool),
             )
             self._apply_background_settings()
+            self._apply_zoom(display_zoom(self.settings))
+        self.settings_dialog = None
+        dialog.deleteLater()
 
     def _apply_background_settings(self):
         self.table.configure_background(
@@ -658,6 +767,7 @@ class MainWindow(QMainWindow):
         self.cover_label.setScaledContents(True)
         controls.addWidget(self.cover_label)
         controls.addSpacing(6)
+        self.cover_spacing = controls.itemAt(controls.count() - 1)
 
         self.title_label = QLabel("Nothing playing")
         self.title_label.setObjectName("nowPlayingTitle")
@@ -705,7 +815,8 @@ class MainWindow(QMainWindow):
         controls.addStretch(1)
 
         controls.addSpacing(16)
-        volume_icon = QLabel()
+        self.volume_spacing = controls.itemAt(controls.count() - 1)
+        self.volume_icon = volume_icon = QLabel()
         volume_icon.setPixmap(style.standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(18, 18)))
         controls.addWidget(volume_icon)
         self.volume = QSlider(Qt.Horizontal)
@@ -940,6 +1051,8 @@ class MainWindow(QMainWindow):
         self.model.set_tracks(tracks, self.library.play_counts())
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
+        needs_import = not tracks and not self.search.text().strip() and self._view_playlist is None
+        self.import_button.setVisible(needs_import and not self.library.sources())
         self.empty_label.setVisible(not tracks)
         if not tracks:
             self.empty_label.resize(self.table.viewport().size())
@@ -955,6 +1068,53 @@ class MainWindow(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
         if folder:
             self._start_scan([folder])
+
+    def add_files(self):
+        extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
+        files, _ = QFileDialog.getOpenFileNames(
+            self, "Add music files", str(Path.home()), f"Audio files ({extensions})"
+        )
+        if files:
+            self._start_scan(files)
+
+    def _show_excluded_files(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Excluded Files")
+        dialog.resize(scaled(650, self._zoom), scaled(380, self._zoom))
+        layout = QVBoxLayout(dialog)
+        description = QLabel("Allow selected files to be imported again on the next scan.")
+        description.setWordWrap(True)
+        layout.addWidget(description)
+        files = QListWidget()
+        files.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        files.setTextElideMode(Qt.ElideNone)
+        paths = self.library.excluded_paths()
+        files.addItems(paths)
+        layout.addWidget(files)
+        if not paths:
+            description.setText("No files are excluded from import.")
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        restore = buttons.addButton("Allow Selected", QDialogButtonBox.ActionRole)
+        restore.setEnabled(False)
+        files.itemSelectionChanged.connect(lambda: restore.setEnabled(bool(files.selectedItems())))
+
+        def allow_selected():
+            selected = files.selectedItems()
+            self.library.allow_reimport(item.text() for item in selected)
+            for item in selected:
+                files.takeItem(files.row(item))
+            if not files.count():
+                description.setText("No files are excluded from import.")
+
+        restore.clicked.connect(allow_selected)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        dialog.exec()
+
+    def _reset_library_prompts(self):
+        self.settings.setValue("library/confirm_remove", True)
+        self.settings.setValue("library/prevent_reimport", False)
+        QMessageBox.information(self.settings_dialog, APP_NAME, "Confirmation prompts restored.")
 
     def rescan(self):
         sources = self.library.sources()
@@ -1021,7 +1181,9 @@ class MainWindow(QMainWindow):
         self._trigger_queued_announcements(track)
         self.title_label.setText(track.title)
         self.artist_label.setText(" · ".join(x for x in (track.artist, track.album) if x))
-        self.cover_label.setPixmap(cover_pixmap(track.path, track.album or track.title, 56))
+        self.cover_label.setPixmap(
+            cover_pixmap(track.path, track.album or track.title, self.cover_label.width())
+        )
         self._update_track_background(animate=True)
         self.setWindowTitle(f"{track.title} — {APP_NAME}")
         self.tray.setToolTip(f"{track.title} — {track.artist}")
@@ -1556,7 +1718,7 @@ class MainWindow(QMainWindow):
         self.repeat_button.setText(
             {"None": "Repeat", "All": "Repeat All", "One": "Repeat One"}[self._repeat]
         )
-        self.repeat_button.setFixedWidth(76 if self._repeat == "None" else 96)
+        self.repeat_button.setFixedWidth(scaled(76 if self._repeat == "None" else 96, self._zoom))
         self.repeat_button.setChecked(self._repeat != "None")
         self.repeat_button.setToolTip(f"Repeat: {self._repeat}")
         self.mpris.update_loop_status(
@@ -1726,14 +1888,8 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ settings & lifecycle
 
-    def _theme_changed(self, name):
-        apply_theme(self.app, name)
-        self.settings.setValue("theme", name)
-
     def _restore_settings(self):
-        self.theme_combo.blockSignals(True)
-        self.theme_combo.setCurrentText(self.settings.value("theme", "System"))
-        self.theme_combo.blockSignals(False)
+        self._apply_zoom(display_zoom(self.settings))
         self.volume.setValue(int(self.settings.value("volume", 80)))
         geometry = self.settings.value("geometry")
         if geometry:

@@ -17,26 +17,108 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
+    QSlider,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..scrobbler import validate_token
+from ..theme import THEMES, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, display_zoom, scaled
 from ..tts import available_piper_voices, current_piper_voice, pitch_semitones
 
 
+class ZoomControl(QWidget):
+    changed = Signal(int)
+
+    def __init__(self, value, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setRange(ZOOM_MIN, ZOOM_MAX)
+        self.slider.setSingleStep(ZOOM_STEP)
+        self.slider.setPageStep(ZOOM_STEP * 2)
+        self.slider.setAccessibleName("Display zoom")
+        self.label = QLabel()
+        layout.addWidget(self.slider, 1)
+        layout.addWidget(self.label)
+        self.slider.valueChanged.connect(self._changed)
+        self.set_value(value)
+        self._changed(value)
+
+    def set_value(self, value):
+        self.slider.setValue(value)
+
+    def _changed(self, value):
+        self.label.setText(f"{value}%")
+        self.changed.emit(value)
+
+
 class SettingsDialog(QDialog):
+    zoom_changed = Signal(int)
     validated = Signal(bool, str)
     voice_status = Signal(str)
     voice_tested = Signal(str)
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, library_actions=()):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(440)
         self.settings = settings
-
+        self._original_zoom = display_zoom(settings)
         layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs, 1)
+        self._add_tab("DJ Voice", QVBoxLayout()).addWidget(self._build_voice_group())
+        display = self._add_tab("Display", QVBoxLayout())
+        form = QFormLayout()
+        self.theme = QComboBox()
+        self.theme.addItems(THEMES)
+        self.theme.setCurrentText(settings.value("theme", "System"))
+        form.addRow("Theme", self.theme)
+        self.zoom = ZoomControl(self._original_zoom)
+        self.zoom.changed.connect(self._preview_zoom)
+        form.addRow("Display zoom", self.zoom)
+        display.addLayout(form)
+        display.addWidget(self._build_background_group())
+        display.addStretch()
+
+        library = self._add_tab("Library", QVBoxLayout())
+        for label, action in library_actions:
+            button = QPushButton(label)
+            button.clicked.connect(action)
+            library.addWidget(button)
+        library.addStretch()
+
+        self._build_scrobbling_tab()
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(scaled(610, self._original_zoom), scaled(530, self._original_zoom))
+
+    def _add_tab(self, title, layout):
+        page = QWidget()
+        page.setLayout(layout)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(page)
+        self.tabs.addTab(scroll, title)
+        return layout
+
+    def _preview_zoom(self, value):
+        self.transcript.setMaximumHeight(scaled(70, value))
+        self.zoom_changed.emit(value)
+
+    def reject(self):
+        self.zoom_changed.emit(self._original_zoom)
+        super().reject()
+
+    def _build_scrobbling_tab(self):
+        settings = self.settings
+        layout = self._add_tab("Scrobbling", QVBoxLayout())
         form = QFormLayout()
 
         self.scrobble_enabled = QCheckBox("Scrobble plays to ListenBrainz")
@@ -57,13 +139,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.verify_result)
         self.validated.connect(self._validated)
 
-        layout.addWidget(self._build_background_group())
-        layout.addWidget(self._build_voice_group())
-
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        layout.addWidget(QLabel("More services coming soon: Last.fm and Libre.fm."))
+        layout.addStretch()
 
     def _build_background_group(self):
         group = QGroupBox("All Tracks Background")
@@ -143,7 +220,7 @@ class SettingsDialog(QDialog):
 
         self.transcript = QPlainTextEdit(settings.value("tts/reverb/transcript", ""))
         self.transcript.setPlaceholderText("Exact Transcript of audio.")
-        self.transcript.setMaximumHeight(70)
+        self.transcript.setMaximumHeight(scaled(70, self._original_zoom))
         form.addRow("Transcript", self.transcript)
 
         self.variant = QComboBox()
@@ -249,6 +326,8 @@ class SettingsDialog(QDialog):
         self.verify_result.setText(f"Valid. User: {detail}" if ok else f"Invalid: {detail}")
 
     def _save(self):
+        self.settings.setValue("theme", self.theme.currentText())
+        self.settings.setValue("display/zoom", self.zoom.slider.value())
         self.settings.setValue("listenbrainz/token", self.token.text().strip())
         self.settings.setValue("listenbrainz/enabled", self.scrobble_enabled.isChecked())
         self.settings.setValue("library/background_enabled", self.background_enabled.isChecked())

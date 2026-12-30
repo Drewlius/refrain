@@ -401,6 +401,19 @@ class Library:
                 )
             self._conn.execute(f"DELETE FROM tracks WHERE id IN ({placeholders})", track_ids)
 
+    def excluded_paths(self):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT path FROM excluded_paths ORDER BY path COLLATE NOCASE"
+            ).fetchall()
+        return [row["path"] for row in rows]
+
+    def allow_reimport(self, paths):
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "DELETE FROM excluded_paths WHERE path = ?", [(path,) for path in paths]
+            )
+
     # ------------------------------------------------------------------ playlists
 
     def create_playlist(self, name, track_ids=(), *, owned_by_mcp=False):
