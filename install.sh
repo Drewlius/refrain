@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 VENV="$ROOT/.venv"
-EXTRAS="gui,mcp"
+EXTRAS="mcp"
 WITH_PIPER=0
 WITH_REVERB=0
 

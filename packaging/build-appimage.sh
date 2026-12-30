@@ -33,7 +33,7 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 if [ ! -f "$VENV/.runtime-download-build" ]; then
 	printf 'Installing the player, MCP server, Piper, and PyInstaller\n'
-	"$VENV/bin/python" -m pip install --ignore-installed -e '.[gui,mcp,tts]' pyinstaller
+	"$VENV/bin/python" -m pip install --ignore-installed -e '.[mcp,tts]' pyinstaller
 	touch "$VENV/.runtime-download-build"
 fi
 if ! "$VENV/bin/python" -c 'import gi' >/dev/null 2>&1; then
