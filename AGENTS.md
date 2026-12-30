@@ -4,7 +4,7 @@ Python + PySide6 music player in `~/Projects/MusicProject`, src layout `src/refr
 
 ## Commands
 
-- Install: `.venv/bin/pip install -e '.[gui,dev,mcp,tts,reverb]'`
+- Install: `.venv/bin/pip install -e '.[dev,mcp,tts,reverb]'`
 - Run app: `.venv/bin/refrain` · MCP server: `.venv/bin/refrain-mcp` (stdio)
 - Lint/format: `.venv/bin/ruff format src tests -q && .venv/bin/ruff check src tests`
 - Tests: `.venv/bin/python -m pytest tests/ -q` (single: `tests/test_tags.py::test_tag_roundtrip`)

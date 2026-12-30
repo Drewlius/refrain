@@ -18,7 +18,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = []  # Compatibility with existing .[gui] installs.
 mcp = [
   "mcp>=2.0",
 ]

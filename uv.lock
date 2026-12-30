@@ -1700,7 +1700,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5.0" },
     { name = "soundfile", specifier = ">=0.12" },
 ]
-provides-extras = ["gui", "mcp", "tts", "reverb", "dev"]
+provides-extras = ["mcp", "tts", "reverb", "dev"]
 
 [[package]]
 name = "regex"
