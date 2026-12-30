@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "refrain"
-version = "1.2.0"
+version = "1.3.0"
 description = "Refrain — A modern local-first music library and player with a Bundled local MCP server for an agent to be your DJ."
 readme = "README.md"
 requires-python = ">=3.11"
