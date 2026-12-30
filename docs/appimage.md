@@ -4,7 +4,7 @@ The AppImage bundles Refrain, Python, PySide6, the MCP server, mpv, FFmpeg, Pipe
 
 ## Build
 
-Install the normal source-build requirements, then run:
+Install the normal source-build requirements and `binutils` (for `readelf`), then run:
 
 ```sh
 packaging/build-appimage.sh

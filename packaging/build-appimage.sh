@@ -15,12 +15,40 @@ if [ "$ARCH" != "x86_64" ]; then
 	printf 'This build script currently supports x86_64 only, not %s.\n' "$ARCH" >&2
 	exit 1
 fi
-for command in curl python3 mpv ffmpeg sha256sum tar gio ldconfig; do
+for command in curl python3 mpv ffmpeg sha256sum tar gio ldconfig readelf; do
 	if ! command -v "$command" >/dev/null 2>&1; then
 		printf 'Required build command not found: %s\n' "$command" >&2
 		exit 1
 	fi
 done
+
+elf_build_id() {
+	LC_ALL=C readelf -n "$1" 2>/dev/null | awk '/Build ID:/ { print $3 }'
+}
+
+deduplicate_native_libraries() {
+	local lib_dir private name shared target private_id shared_id
+	local count=0
+
+	lib_dir=$(readlink -f "$1")
+	for private in "$lib_dir/refrain/_internal/"*.so*; do
+		[[ -f "$private" && ! -L "$private" ]] || continue
+		name=${private##*/}
+		for shared in "$lib_dir/$name" "$lib_dir/$name".*; do
+			[[ -f "$shared" ]] || continue
+			target=$(readlink -f "$shared") || continue
+			[[ "${target%/*}" == "$lib_dir" ]] || continue
+			private_id=$(elf_build_id "$private") || continue
+			shared_id=$(elf_build_id "$target") || continue
+			[[ -n "$private_id" && "$private_id" == "$shared_id" ]] || continue
+
+			ln -sfn "../../${target##*/}" "$private"
+			count=$((count + 1))
+			break
+		done
+	done
+	printf 'Deduplicated %d bundled native libraries\n' "$count"
+}
 
 cd "$ROOT"
 VERSION=$(PYTHONPATH=src python3 -c 'from refrain import __version__; print(__version__)')
@@ -93,6 +121,7 @@ printf 'Bundling mpv, FFmpeg, and native libraries\n'
 cp "$UV" "$APPDIR/usr/bin/uv"
 
 cp -a "$PYINSTALLER_DIST/refrain" "$APPDIR/usr/lib/refrain"
+deduplicate_native_libraries "$APPDIR/usr/lib"
 ln -s ../lib/refrain/refrain "$APPDIR/usr/bin/refrain"
 
 SPA_DIR=""
