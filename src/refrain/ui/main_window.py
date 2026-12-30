@@ -32,7 +32,16 @@ from PySide6.QtCore import (
     QUrl,
     Signal,
 )
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QGuiApplication,
+    QIcon,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -121,6 +130,45 @@ class LibraryGroupItem(QTreeWidgetItem):
 def format_duration(seconds):
     seconds = int(seconds or 0)
     return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def themed_side_icon(kind, color, size=24):
+    pixmap = QPixmap(size, size)
+    pixmap.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(color))
+    pen.setWidthF(1.8)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.NoBrush)
+    if kind == "folder":
+        painter.drawRoundedRect(3, 8, 18, 11, 2, 2)
+        painter.drawPolyline([QPoint(3, 8), QPoint(3, 6), QPoint(9, 6), QPoint(11, 8)])
+    elif kind == "rescan":
+        painter.drawArc(4, 4, 16, 16, 35 * 16, 285 * 16)
+        painter.drawPolyline([QPoint(17, 3), QPoint(20, 7), QPoint(15, 8)])
+    elif kind == "equalizer":
+        painter.setBrush(QColor(color))
+        painter.setPen(Qt.NoPen)
+        for x, top in ((5, 12), (10, 6), (15, 15), (20, 9)):
+            painter.drawRoundedRect(x - 1, top, 3, 20 - top, 1, 1)
+    elif kind == "settings":
+        painter.drawEllipse(9, 9, 6, 6)
+        for x1, y1, x2, y2 in (
+            (12, 3, 12, 10),
+            (12, 14, 12, 21),
+            (3, 12, 10, 12),
+            (14, 12, 21, 12),
+            (6, 6, 10, 10),
+            (14, 14, 18, 18),
+            (18, 6, 14, 10),
+            (10, 14, 6, 18),
+        ):
+            painter.drawLine(x1, y1, x2, y2)
+    painter.end()
+    return QIcon(pixmap)
 
 
 class TracksModel(QAbstractTableModel):
@@ -355,6 +403,7 @@ class MainWindow(QMainWindow):
             ("tracks", "Tracks"),
             ("albums", "Albums"),
             ("artists", "Artists"),
+            ("favorites", "Favorites"),
             ("recent", "Recent Plays"),
             ("top", "Top Plays"),
             ("least", "Least Played"),
@@ -399,17 +448,32 @@ class MainWindow(QMainWindow):
         side.addWidget(self.playlists_list)
 
         side.addStretch(1)
-        for label, slot in [
-            ("Add Folder…", self.add_folder),
-            ("Rescan Library", self.rescan),
-            ("Equalizer", self.show_equalizer),
-            ("Settings", self.show_settings),
+        self.side_footer = footer = QFrame()
+        footer.setObjectName("sideFooter")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(6, 6, 6, 6)
+        footer_layout.setSpacing(6)
+        self.side_action_buttons = {}
+        for kind, tooltip, slot in [
+            ("folder", "Add Folder…", self.add_folder),
+            ("rescan", "Rescan Library", self.rescan),
+            ("equalizer", "Equalizer", self.show_equalizer),
+            ("settings", "Settings", self.show_settings),
         ]:
-            button = QPushButton(label)
-            button.setObjectName("sideAction")
+            button = QPushButton()
+            button.setObjectName("sideIconButton")
+            button.setToolTip(tooltip)
+            button.setFixedSize(38, 38)
+            button.setIconSize(QSize(22, 22))
+            button.setCursor(Qt.PointingHandCursor)
             button.clicked.connect(slot)
-            side.addWidget(button)
+            self.side_action_buttons[kind] = button
+            footer_layout.addWidget(button)
+        footer_layout.addStretch(1)
+        side.addWidget(footer)
+        self._refresh_side_icons()
         self.sidebar_scroll = QScrollArea()
+        self.sidebar_scroll.setObjectName("sidebarScroll")
         self.sidebar_scroll.setFrameShape(QFrame.NoFrame)
         self.sidebar_scroll.setWidgetResizable(True)
         self.sidebar_scroll.setWidget(sidebar)
@@ -437,11 +501,10 @@ class MainWindow(QMainWindow):
         self.playlist_feedback.setObjectName("playlistFeedback")
         self.playlist_feedback.setAlignment(Qt.AlignCenter)
         self.playlist_feedback.setWordWrap(True)
-        self.playlist_feedback.hide()
         content.addWidget(self.playlist_feedback)
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
-        self._feedback_timer.timeout.connect(self.playlist_feedback.hide)
+        self._feedback_timer.timeout.connect(self._clear_playlist_feedback)
 
         self.import_button = QPushButton("Select a music folder to scan…")
         self.import_button.setObjectName("accentButton")
@@ -566,6 +629,15 @@ class MainWindow(QMainWindow):
         self.settings.setValue("display/zoom", value)
         self._apply_zoom(value)
 
+    def _refresh_side_icons(self, size=22):
+        buttons = getattr(self, "side_action_buttons", None)
+        if not buttons:
+            return
+        color = self.app.palette().color(QPalette.Highlight)
+        for kind, button in buttons.items():
+            button.setIcon(themed_side_icon(kind, color, max(24, size)))
+            button.setIconSize(QSize(size, size))
+
     def _apply_zoom(self, value):
         previous = self._zoom
         self._zoom = value
@@ -586,6 +658,9 @@ class MainWindow(QMainWindow):
         self.playlist_spacing.changeSize(0, scale(16))
         self.new_playlist_button.setFixedWidth(scale(28))
         self.playlists_list.setMaximumHeight(scale(180))
+        for button in self.side_action_buttons.values():
+            button.setFixedSize(scale(38), scale(38))
+        self._refresh_side_icons(scale(22))
         self.content_layout.setContentsMargins(scale(16), scale(12), scale(16), 0)
         self.content_layout.setSpacing(scale(10))
         self.table.verticalHeader().setDefaultSectionSize(scale(32))
@@ -604,6 +679,8 @@ class MainWindow(QMainWindow):
         for button in (self.prev_button, self.play_button, self.next_button):
             button.setIconSize(QSize(scale(16), scale(16)))
         self.repeat_button.setFixedSize(scale(76 if self._repeat == "None" else 96), scale(30))
+        self.quick_add_button.setFixedSize(scale(30), scale(30))
+        self.favorite_button.setFixedSize(scale(38), scale(30))
         self.volume_icon.setPixmap(
             self.style().standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(scale(18), scale(18)))
         )
@@ -883,13 +960,25 @@ class MainWindow(QMainWindow):
         controls.addLayout(titles, 1)
 
         style = self.style()
+        transport = QVBoxLayout()
+        transport.setSpacing(2)
+        transport_row = QHBoxLayout()
+        transport_row.setSpacing(6)
+
+        self.quick_add_button = QPushButton("+")
+        self.quick_add_button.setObjectName("quickAddButton")
+        self.quick_add_button.setToolTip("Add current track to playlist")
+        self.quick_add_button.setFixedSize(30, 30)
+        self.quick_add_button.clicked.connect(self._show_quick_add_playlist)
+        transport_row.addWidget(self.quick_add_button)
+
         self.shuffle_button = QPushButton("Shuffle")
         self.shuffle_button.setObjectName("transportToggle")
         self.shuffle_button.setToolTip("Shuffle")
         self.shuffle_button.setFixedSize(76, 30)
         self.shuffle_button.setCheckable(True)
         self.shuffle_button.toggled.connect(self._shuffle_toggled)
-        controls.addWidget(self.shuffle_button)
+        transport_row.addWidget(self.shuffle_button)
 
         self.prev_button = QPushButton(style.standardIcon(QStyle.SP_MediaSkipBackward), "")
         self.play_button = QPushButton(style.standardIcon(QStyle.SP_MediaPlay), "")
@@ -904,7 +993,7 @@ class MainWindow(QMainWindow):
         for b in (self.prev_button, self.next_button):
             b.setFixedSize(38, 38)
         for b in (self.prev_button, self.play_button, self.next_button):
-            controls.addWidget(b)
+            transport_row.addWidget(b)
 
         self.repeat_button = QPushButton("Repeat")
         self.repeat_button.setObjectName("transportToggle")
@@ -912,7 +1001,25 @@ class MainWindow(QMainWindow):
         self.repeat_button.setCheckable(True)
         self.repeat_button.setToolTip("Repeat: Off")
         self.repeat_button.clicked.connect(self._cycle_repeat)
-        controls.addWidget(self.repeat_button)
+        transport_row.addWidget(self.repeat_button)
+
+        self.favorite_button = QPushButton("♡")
+        self.favorite_button.setObjectName("favoriteButton")
+        self.favorite_button.setToolTip("Add current track to Favorites")
+        self.favorite_button.setFixedSize(38, 30)
+        self.favorite_button.setCheckable(True)
+        self.favorite_button.clicked.connect(self._toggle_favorite)
+        transport_row.addWidget(self.favorite_button)
+        transport.addLayout(transport_row)
+
+        feedback = getattr(self, "playlist_feedback", None)
+        if feedback is None:
+            feedback = self.playlist_feedback = QLabel()
+            feedback.setObjectName("playlistFeedback")
+            feedback.setWordWrap(True)
+        feedback.setAlignment(Qt.AlignCenter)
+        transport.addWidget(feedback)
+        controls.addLayout(transport)
         controls.addStretch(1)
 
         controls.addSpacing(16)
@@ -994,7 +1101,7 @@ class MainWindow(QMainWindow):
         elif name == "error":
             self.statusBar().showMessage(f"Playback error: {value}", 8000)
         elif name == "status":
-            self.statusBar().showMessage(str(value), 6000)
+            self._show_playlist_feedback(str(value))
 
     def _on_state_changed(self, state):
         playing = state == "playing"
@@ -1195,6 +1302,8 @@ class MainWindow(QMainWindow):
             )
         if self._view_playlist is not None:
             tracks = self.library.playlist_tracks(self._view_playlist)
+        elif self._view_key == "favorites":
+            tracks = self.library.favorite_tracks()
         elif self._view_key == "recent":
             tracks = [row["track"] for row in self.library.recent_plays()]
         elif self._view_key == "top":
@@ -1216,6 +1325,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
         self.import_button.setVisible(needs_import)
         empty_text = {
+            "favorites": "No favorites yet. Play a track and use the heart button.",
             "recent": "No recent plays yet.",
             "top": "No qualified plays yet.",
             "least": "No tracks in the library.",
@@ -1347,6 +1457,7 @@ class MainWindow(QMainWindow):
             self._playback_history.append(self._current)
             self._playback_future.clear()
         self._current = track
+        self._update_favorite_button()
         self._restart_deadline = 0
         self._record_play()
         self._play_started = (track, time.monotonic())
@@ -1914,6 +2025,50 @@ class MainWindow(QMainWindow):
         self._shuffle = checked
         self.mpris.update_shuffle(checked)
 
+    def _quick_add_menu(self, track):
+        menu = QMenu(self)
+        self._populate_playlist_menu(menu, [track.id])
+        return menu
+
+    def _show_quick_add_playlist(self):
+        track = getattr(self, "_current", None)
+        if track is None or not track.id:
+            self._show_playlist_feedback("Nothing playing to add.")
+            return
+        menu = self._quick_add_menu(track)
+        menu.exec(self.quick_add_button.mapToGlobal(self.quick_add_button.rect().bottomLeft()))
+
+    def _update_favorite_button(self):
+        button = getattr(self, "favorite_button", None)
+        if button is None:
+            return
+        track = getattr(self, "_current", None)
+        active = bool(track is not None and track.id and self.library.is_favorite(track.id))
+        button.blockSignals(True)
+        button.setChecked(active)
+        button.blockSignals(False)
+        button.setText("♥" if active else "♡")
+        button.setEnabled(track is not None and bool(track.id))
+        button.setToolTip(
+            "Remove current track from Favorites" if active else "Add current track to Favorites"
+        )
+
+    def _toggle_favorite(self):
+        track = getattr(self, "_current", None)
+        if track is None or not track.id:
+            self._show_playlist_feedback("Nothing playing to add to Favorites.")
+            self._update_favorite_button()
+            return
+        if self.library.is_favorite(track.id):
+            self.library.remove_favorite(track.id)
+            self._show_playlist_feedback(f"Removed {track.title} from Favorites.")
+        else:
+            self.library.add_favorite(track.id)
+            self._show_playlist_feedback(f"Added {track.title} to Favorites.")
+        self._update_favorite_button()
+        if self._view_key == "favorites":
+            self.refresh_library()
+
     def _cycle_repeat(self):
         order = ["None", "All", "One"]
         self._set_repeat(order[(order.index(self._repeat) + 1) % len(order)])
@@ -2066,15 +2221,18 @@ class MainWindow(QMainWindow):
         self._add_column_actions(columns_menu)
         return menu
 
-    def _add_playlist_actions(self, menu, track_ids):
-        add_menu = menu.addMenu("Add to Playlist")
+    def _populate_playlist_menu(self, menu, track_ids):
         for playlist in self.library.playlists(user_only=True):
-            add_menu.addAction(
+            menu.addAction(
                 playlist["name"],
                 lambda checked=False, pid=playlist["id"]: self._add_to_playlist(pid, track_ids),
             )
-        add_menu.addSeparator()
-        add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track_ids))
+        menu.addSeparator()
+        menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track_ids))
+
+    def _add_playlist_actions(self, menu, track_ids):
+        add_menu = menu.addMenu("Add to Playlist")
+        self._populate_playlist_menu(add_menu, track_ids)
 
     def _show_in_file_manager(self, track):
         from gi.repository import Gio, GLib
@@ -2139,8 +2297,17 @@ class MainWindow(QMainWindow):
     def _show_playlist_feedback(self, message):
         self.playlist_feedback.setTextFormat(Qt.PlainText)
         self.playlist_feedback.setText(message)
+        self.playlist_feedback.setProperty("active", True)
+        self.playlist_feedback.style().unpolish(self.playlist_feedback)
+        self.playlist_feedback.style().polish(self.playlist_feedback)
         self.playlist_feedback.show()
         self._feedback_timer.start(4500)
+
+    def _clear_playlist_feedback(self):
+        self.playlist_feedback.clear()
+        self.playlist_feedback.setProperty("active", False)
+        self.playlist_feedback.style().unpolish(self.playlist_feedback)
+        self.playlist_feedback.style().polish(self.playlist_feedback)
 
     def _add_to_new_playlist(self, track_ids):
         playlist_id = self.new_playlist()

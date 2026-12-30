@@ -4,6 +4,7 @@ import pytest
 from conftest import make_audio, requires_ffmpeg
 
 from refrain.library import Library
+from refrain.tags import Tags
 
 
 @pytest.fixture
@@ -43,6 +44,30 @@ def test_playlist_crud(lib_with_tracks):
 
     lib.delete_playlist(pid)
     assert lib.playlists() == []
+
+
+def test_favorites_persist_without_a_playlist(tmp_path):
+    lib = Library(tmp_path / "library.db")
+    lib._upsert("/music/a.mp3", Tags(title="A", artist="Artist"), 1.0, 100)
+    lib._upsert("/music/b.mp3", Tags(title="B", artist="Artist"), 1.0, 100)
+    tracks = lib.tracks()
+
+    assert lib.add_favorite(tracks[0].id)
+    assert not lib.add_favorite(tracks[0].id)
+    assert lib.is_favorite(tracks[0].id)
+    assert [track.id for track in lib.favorite_tracks()] == [tracks[0].id]
+    assert lib.playlists() == []
+
+    assert lib.remove_favorite(tracks[0].id)
+    assert lib.favorite_tracks() == []
+    lib.close()
+
+    reopened = Library(tmp_path / "library.db")
+    reopened.add_favorite(tracks[1].id)
+    reopened.close()
+    reopened = Library(tmp_path / "library.db")
+    assert [track.id for track in reopened.favorite_tracks()] == [tracks[1].id]
+    reopened.close()
 
 
 @requires_ffmpeg

@@ -515,6 +515,75 @@ def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name)
         assert {track.id for track in library.tracks()}.isdisjoint(expected)
 
 
+def test_favorites_heart_and_persistent_nav_entry(window):
+    window, library, _player = window
+    track = library.tracks()[0]
+    assert list(window._nav_buttons) == [
+        "tracks",
+        "albums",
+        "artists",
+        "favorites",
+        "recent",
+        "top",
+        "least",
+    ]
+    window.play_track(track, queue=library.tracks())
+    assert window.favorite_button.isEnabled()
+    assert not window.favorite_button.isChecked()
+
+    window._toggle_favorite()
+    assert library.is_favorite(track.id)
+    assert window.favorite_button.isChecked()
+    assert window.favorite_button.text() == "♥"
+    assert "Favorites" in window.playlist_feedback.text()
+
+    window.show_view("favorites")
+    assert [item.id for item in window.model.tracks] == [track.id]
+
+    window._toggle_favorite()
+    assert not library.is_favorite(track.id)
+    assert window.model.tracks == []
+
+
+def test_quick_add_menu_includes_existing_and_new_playlist(window, monkeypatch):
+    window, library, _player = window
+    track = library.tracks()[0]
+    playlist_id = library.create_playlist("Existing")
+    window.play_track(track, queue=library.tracks())
+
+    menu = window._quick_add_menu(track)
+    assert [action.text() for action in menu.actions()] == ["Existing", "", "New Playlist…"]
+    next(action for action in menu.actions() if action.text() == "Existing").trigger()
+    assert [item.id for item in library.playlist_tracks(playlist_id)] == [track.id]
+
+    created = {}
+
+    def create_quick_new():
+        created["id"] = library.create_playlist("Quick New")
+        return created["id"]
+
+    monkeypatch.setattr(window, "new_playlist", create_quick_new)
+    window._add_to_new_playlist([track.id])
+    assert [item.id for item in library.playlist_tracks(created["id"])] == [track.id]
+
+
+def test_sidebar_bottom_actions_are_themed_icons(window):
+    window, _library, _player = window
+    assert list(window.side_action_buttons) == ["folder", "rescan", "equalizer", "settings"]
+    assert [button.toolTip() for button in window.side_action_buttons.values()] == [
+        "Add Folder…",
+        "Rescan Library",
+        "Equalizer",
+        "Settings",
+    ]
+    for button in window.side_action_buttons.values():
+        assert button.text() == ""
+        assert not button.icon().isNull()
+    assert window.side_footer.objectName() == "sideFooter"
+    assert window.new_playlist_button.text() == "+"
+    assert window.new_playlist_button.toolTip() == "New playlist"
+
+
 def test_announcement_ducks_music_around_a_constant_voice_level(window, monkeypatch):
     window, _library, player = window
     events = []

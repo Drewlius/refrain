@@ -53,6 +53,9 @@ class DummyWindow:
         self.begun = []
         self.messages = []
 
+    def _update_favorite_button(self):
+        MainWindow._update_favorite_button(self)
+
     def _start_next_queued_announcement(self):
         self.starts += 1
 

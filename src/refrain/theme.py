@@ -105,19 +105,26 @@ QPushButton:hover {{ background: {border}; }}
 QPushButton:pressed {{ background: {accent}; color: {accent_text}; }}
 QPushButton#accentButton {{ background: {accent}; color: {accent_text}; border: none; }}
 QPushButton#accentButton:hover {{ background: {accent}; }}
-QFrame#sideBar {{ background: {base}; border-right: 1px solid {border}; }}
+QFrame#sideBar {{ background: {window}; border-right: 1px solid {border}; }}
+QScrollArea#sidebarScroll {{ background: {window}; border: none; }}
+QFrame#sideFooter {{ background: {window}; border-top: 1px solid {border}; }}
 QLabel#appLogo {{ font-size: 22px; font-weight: 800; color: {accent}; padding: 4px 6px; }}
 QPushButton#navButton {{
-    text-align: left; padding: 10px 14px; border: none; border-radius: 8px;
-    background: transparent; font-size: 14px; font-weight: 600;
+    text-align: left; padding: 11px 14px; border: none; border-radius: 8px;
+    background: {alt}; color: {accent}; font-size: 16px; font-weight: 700;
 }}
-QPushButton#navButton:hover {{ background: {alt}; }}
+QPushButton#navButton:hover {{ background: {border}; color: {accent}; }}
 QPushButton#navButton:checked {{ background: {accent}; color: {accent_text}; }}
 QPushButton#sideAction {{
     text-align: left; padding: 8px 14px; border: none; border-radius: 6px;
-    background: transparent; color: {subtext};
+    background: transparent; color: {accent}; font-size: 15px; font-weight: 700;
 }}
-QPushButton#sideAction:hover {{ background: {alt}; color: {text}; }}
+QPushButton#sideAction:hover {{ background: {alt}; color: {accent}; }}
+QPushButton#sideIconButton {{
+    background: transparent; border: none; border-radius: 8px; padding: 6px;
+}}
+QPushButton#sideIconButton:hover {{ background: {alt}; }}
+QPushButton#sideIconButton:pressed {{ background: {accent}; }}
 QPushButton#playButton {{
     background: {accent}; color: {accent_text}; border: none; border-radius: 23px;
 }}
@@ -136,8 +143,11 @@ QPushButton#transportToggle[repeatOnce="true"] {{
     border-color: {accent}; color: {accent};
 }}
 QLabel#playlistFeedback {{
-    background: {alt}; color: {text}; border: 1px solid {accent}; border-radius: 6px;
+    background: transparent; color: {text}; border: 1px solid transparent; border-radius: 6px;
     padding: 8px; font-weight: 700;
+}}
+QLabel#playlistFeedback[active="true"] {{
+    background: {alt}; border-color: {accent};
 }}
 QLabel#emptyState {{ color: {subtext}; font-size: 16px; }}
 QListWidget#albumGrid {{ background: {window}; border: none; }}
@@ -147,11 +157,25 @@ QListWidget#albumGrid::item {{
 QListWidget#albumGrid::item:hover {{ background: {alt}; }}
 QListWidget#albumGrid::item:selected {{ background: {alt}; color: {accent}; }}
 QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
-QLabel#sideSection {{ color: {subtext}; font-weight: 700; padding: 4px 6px; }}
-QListWidget#playlistsList {{ background: transparent; border: none; }}
-QListWidget#playlistsList::item {{ padding: 6px 10px; border-radius: 6px; }}
-QListWidget#playlistsList::item:hover {{ background: {alt}; }}
+QLabel#sideSection {{ color: {accent}; font-size: 15px; font-weight: 700; padding: 4px 6px; }}
+QListWidget#playlistsList {{ background: transparent; border: none; font-size: 15px; }}
+QListWidget#playlistsList::item {{
+    padding: 8px 10px; border-radius: 6px; background: {alt}; color: {text};
+}}
+QListWidget#playlistsList::item:hover {{ background: {border}; }}
 QListWidget#playlistsList::item:selected {{ background: {alt}; color: {accent}; }}
+QPushButton#quickAddButton {{
+    border: 1px solid {border}; border-radius: 8px; background: transparent;
+    color: {accent}; font-size: 18px; font-weight: 700; padding: 0;
+}}
+QPushButton#quickAddButton:hover {{ background: {alt}; }}
+QPushButton#favoriteButton {{
+    border: 1px solid {border}; border-radius: 8px; background: transparent;
+    color: {accent}; font-size: 16px;
+}}
+QPushButton#favoriteButton:hover {{ background: {alt}; }}
+QPushButton#favoriteButton:checked {{ background: {accent}; color: {accent_text}; border-color: {accent}; }}
+QPushButton#favoriteButton:disabled {{ color: {subtext}; }}
 QTableView, QTreeWidget {{
     background: {base}; alternate-background-color: {alt};
     border: 1px solid {border}; border-radius: 8px; gridline-color: transparent;

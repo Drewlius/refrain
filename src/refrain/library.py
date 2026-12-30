@@ -59,6 +59,11 @@ CREATE TABLE IF NOT EXISTS playlist_items (
     PRIMARY KEY (playlist_id, track_id)
 );
 
+CREATE TABLE IF NOT EXISTS favorites (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    added_at INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS plays (
     id INTEGER PRIMARY KEY,
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -503,6 +508,41 @@ class Library:
                 [(playlist_id, track_id) for track_id in track_ids],
             )
             return cursor.rowcount
+
+    # ------------------------------------------------------------------ favorites
+
+    def add_favorite(self, track_id):
+        import time
+
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "INSERT OR IGNORE INTO favorites(track_id, added_at) VALUES (?, ?)",
+                (track_id, int(time.time())),
+            )
+            return bool(cursor.rowcount)
+
+    def remove_favorite(self, track_id):
+        with self._lock, self._conn:
+            cursor = self._conn.execute("DELETE FROM favorites WHERE track_id = ?", (track_id,))
+            return bool(cursor.rowcount)
+
+    def is_favorite(self, track_id):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM favorites WHERE track_id = ?", (track_id,)
+            ).fetchone()
+        return row is not None
+
+    def favorite_tracks(self):
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.* FROM favorites f
+                JOIN tracks t ON t.id = f.track_id
+                ORDER BY f.added_at DESC, t.title COLLATE NOCASE, t.id
+                """
+            ).fetchall()
+        return [Track.from_row(row) for row in rows]
 
     # ------------------------------------------------------------------ play history
 

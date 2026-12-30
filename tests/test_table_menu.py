@@ -25,6 +25,9 @@ def make_window(tracks=None):
     window._add_playlist_actions = lambda menu, track_ids: MainWindow._add_playlist_actions(
         window, menu, track_ids
     )
+    window._populate_playlist_menu = lambda menu, track_ids: MainWindow._populate_playlist_menu(
+        window, menu, track_ids
+    )
     return window
 
 
