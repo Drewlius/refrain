@@ -7,7 +7,8 @@ import threading
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QPoint, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLabel
 
@@ -15,7 +16,7 @@ from refrain import control, mcp_server
 from refrain.library import Library
 from refrain.mpris import MprisService
 from refrain.tags import Tags
-from refrain.ui import main_window
+from refrain.ui import covers, main_window
 from refrain.ui.main_window import MainWindow
 
 _app = QApplication.instance() or QApplication([])
@@ -315,7 +316,111 @@ def test_mcp_playlist_plays_without_being_shown(window):
     assert player.played == [track.path]
 
 
-@pytest.mark.parametrize("view_name", ["tracks", "albums", "artwork", "artists"])
+def test_albums_opens_the_original_artwork_wall(window):
+    window, _library, _player = window
+    window.show_view("albums")
+    grid = window.albums_grid
+    assert window.views.currentWidget() is grid
+    assert grid.iconSize() == QSize(150, 150)
+    assert grid.gridSize() == QSize(186, 216)
+    assert grid.item(0).text() == "Album\nArtist"
+    assert not grid.item(0).icon().isNull()
+    window._album_activated(grid.item(0))
+    assert window.views.currentWidget() is window.table
+    assert len(window.model.tracks) == 3
+
+
+def test_album_wall_and_track_background_share_disk_cache(window, tmp_path, monkeypatch):
+    window, library, _player = window
+    audio = tmp_path / "Cover Track.flac"
+    audio.touch()
+    library._upsert(str(audio), Tags(album="Cached Album", artist="Cover Artist"), 1.0, 0)
+    image_path = tmp_path / "cover.png"
+    image = QImage(16, 16, QImage.Format_RGB32)
+    image.fill(0xFFFF0000)
+    assert image.save(str(image_path))
+    data = image_path.read_bytes()
+    cache = tmp_path / "covers"
+    reads = []
+    monkeypatch.setattr(covers, "_CACHE_DIR", cache)
+    monkeypatch.setattr(covers, "_SOURCE_CACHE", {})
+    monkeypatch.setattr(covers, "_SCALED_CACHE", {})
+    monkeypatch.setattr(covers, "read_cover", lambda path: reads.append(path) or data)
+    window.show()
+    window.search.setText("Cached Album")
+
+    for _ in range(2):
+        window.show_view("albums")
+        assert window._cover_pool.waitForDone(3000)
+        _app.processEvents()
+        item = window.albums_grid.item(0)
+        assert item.icon().pixmap(150, 150).toImage().pixelColor(75, 75).name() == "#ff0000"
+        window.show_view("tracks")
+        covers._SOURCE_CACHE.clear()
+        covers._SCALED_CACHE.clear()
+
+    window._current = window.model.tracks[0]
+    window.table.configure_background(True, 100, 30)
+    MainWindow._update_track_background(window)
+    assert window.table._background_scaled.pixelColor(0, 0).name() == "#ff0000"
+    assert reads == [str(audio)]
+    assert [file.read_bytes() for file in cache.glob("*.cover")] == [data]
+
+
+@pytest.mark.parametrize("view_name", ["tracks", "artists"])
+def test_headers_fill_the_pane_until_a_column_is_resized(window, view_name):
+    window, _library, _player = window
+    window.show()
+    window.show_view(view_name)
+    view = window.views.currentWidget()
+    header = view.horizontalHeader() if view_name == "tracks" else view.header()
+
+    def settle_layout():
+        _app.processEvents()
+        _app.processEvents()
+
+    for width in (1100, 1500, 1250):
+        window.resize(width, 700)
+        settle_layout()
+        assert header.length() == view.viewport().width()
+
+    window._apply_zoom(125)
+    settle_layout()
+    assert header.length() == view.viewport().width()
+    window._apply_zoom(100)
+    settle_layout()
+
+    if view_name == "tracks":
+        view.setColumnHidden(4, False)
+        settle_layout()
+        assert header.length() == view.viewport().width()
+        view.setColumnHidden(4, True)
+        settle_layout()
+        assert header.length() == view.viewport().width()
+
+    header.moveSection(0, 1)
+    assert header.visualIndex(0) == 1
+    section = header.logicalIndex(header.count() - 1)
+    before = header.sectionSize(section)
+    end = header.sectionViewportPosition(section) + before - 1
+    middle = header.viewport().height() // 2
+    grip = QPoint(end, middle)
+    destination = grip - QPoint(18, 0)
+    QTest.mousePress(header.viewport(), Qt.LeftButton, Qt.NoModifier, grip)
+    QTest.mouseMove(header.viewport(), destination)
+    QTest.mouseRelease(header.viewport(), Qt.LeftButton, Qt.NoModifier, destination)
+    settle_layout()
+    assert header.sectionSize(section) == before - 18
+    window.resize(1500, 700)
+    settle_layout()
+    assert header.sectionSize(section) == before - 18
+    assert header.visualIndex(0) == 1
+    window._apply_zoom(125)
+    settle_layout()
+    assert header.sectionSize(section) == round((before - 18) * 1.25)
+
+
+@pytest.mark.parametrize("view_name", ["tracks", "albums", "artists"])
 def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name):
     window, library, _player = window
     for number in range(1, 4):
@@ -327,16 +432,8 @@ def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name)
         )
     playlist_id = library.create_playlist("Selection")
     window.show()
-    window.show_view("albums" if view_name == "artwork" else view_name)
-    if view_name == "artwork":
-        window.album_mode.click()
-    views = {
-        "tracks": window.table,
-        "albums": window.albums_list,
-        "artwork": window.albums_grid,
-        "artists": window.artists_list,
-    }
-    view = views[view_name]
+    window.show_view(view_name)
+    view = window.views.currentWidget()
     _app.processEvents()
 
     def click(row, modifier=Qt.NoModifier, button=Qt.LeftButton):

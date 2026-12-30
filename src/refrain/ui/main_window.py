@@ -44,7 +44,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -80,7 +79,7 @@ from .covers import cover_image, cover_pixmap, cover_source, fallback_icon
 from .eq_dialog import EqualizerDialog
 from .settings_dialog import SettingsDialog, ZoomControl
 from .tag_editor import TagEditorDialog
-from .track_table import TrackTableView
+from .track_table import LibraryHeader, TrackTableView
 
 log = logging.getLogger(__name__)
 
@@ -96,13 +95,6 @@ def natural_key(value):
         int(part) if i % 2 else part
         for i, part in enumerate(re.split(r"([0-9]+)", value.casefold()))
     )
-
-
-def configure_header(header):
-    header.setSectionsMovable(True)
-    header.setFirstSectionMovable(True)
-    header.setSectionResizeMode(QHeaderView.Interactive)
-    header.setStretchLastSection(False)
 
 
 def context_rows(view, pos):
@@ -458,6 +450,8 @@ class MainWindow(QMainWindow):
 
         self.model = TracksModel(self)
         self.table = TrackTableView()
+        header = LibraryHeader(COLUMN_WIDTHS, (0, 1, 2), self.table)
+        self.table.setHorizontalHeader(header)
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -465,12 +459,8 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(32)
-        header = self.table.horizontalHeader()
-        configure_header(header)
         header.setSectionsClickable(True)
         header.sectionClicked.connect(self._sort_tracks)
-        for column, width in enumerate(COLUMN_WIDTHS):
-            header.resizeSection(column, width)
         for column in (3, 4, 5):
             self.table.setColumnHidden(column, True)
         header.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -498,31 +488,17 @@ class MainWindow(QMainWindow):
         self.albums_grid.setSpacing(6)
         self.albums_grid.itemActivated.connect(self._album_activated)
 
-        self.albums_list = self._group_list(("Album", "Album Artist", "Tracks"))
-        self.albums_list.itemActivated.connect(self._album_activated)
-        self.artists_list = self._group_list(("Artist", "Tracks"))
+        self.artists_list = self._build_artists_list()
         self.artists_list.itemActivated.connect(self._artist_activated)
-        for view in (self.albums_grid, self.albums_list, self.artists_list):
+        for view in (self.albums_grid, self.artists_list):
             view.setContextMenuPolicy(Qt.CustomContextMenu)
             view.customContextMenuRequested.connect(
                 lambda pos, view=view: self._group_menu(view, pos)
             )
 
-        albums_page = QWidget()
-        albums_layout = QVBoxLayout(albums_page)
-        albums_layout.setContentsMargins(0, 0, 0, 0)
-        self.album_mode = QPushButton("Artwork Grid")
-        self.album_mode.setCheckable(True)
-        self.album_mode.toggled.connect(self._album_mode_changed)
-        albums_layout.addWidget(self.album_mode, alignment=Qt.AlignRight)
-        self.album_views = QStackedWidget()
-        self.album_views.addWidget(self.albums_list)
-        self.album_views.addWidget(self.albums_grid)
-        albums_layout.addWidget(self.album_views, 1)
-
         self.views = QStackedWidget()
         self.views.addWidget(self.table)
-        self.views.addWidget(albums_page)
+        self.views.addWidget(self.albums_grid)
         self.views.addWidget(self.artists_list)
         content.addWidget(self.views, 1)
 
@@ -532,24 +508,17 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.statusBar().showMessage("Add a folder to get started.")
 
-    def _group_list(self, columns):
+    def _build_artists_list(self):
         view = QTreeWidget()
         view.setRootIsDecorated(False)
         view.setAlternatingRowColors(True)
         view.setSelectionBehavior(QAbstractItemView.SelectRows)
         view.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        view.setHeaderLabels(columns)
-        configure_header(view.header())
-        widths = (265, 190, 85) if len(columns) == 3 else (265, 85)
-        for column, width in enumerate(widths):
-            view.header().resizeSection(column, width)
+        view.setHeader(LibraryHeader((265, 85), (0,), view))
+        view.setHeaderLabels(("Artist", "Tracks"))
         view.setSortingEnabled(True)
         view.sortItems(0, Qt.AscendingOrder)
         return view
-
-    def _album_mode_changed(self, grid):
-        self.album_views.setCurrentIndex(int(grid))
-        self._refresh_albums()
 
     def _build_menu(self):
         menu_bar = self.menuBar()
@@ -619,25 +588,11 @@ class MainWindow(QMainWindow):
         self.content_layout.setContentsMargins(scale(16), scale(12), scale(16), 0)
         self.content_layout.setSpacing(scale(10))
         self.table.verticalHeader().setDefaultSectionSize(scale(32))
-        if previous != value:
-            for header in (
-                self.table.horizontalHeader(),
-                self.albums_list.header(),
-                self.artists_list.header(),
-            ):
-                hidden = [i for i in range(header.count()) if header.isSectionHidden(i)]
-                for i in hidden:
-                    header.showSection(i)
-                widths = [header.sectionSize(i) for i in range(header.count())]
-                header.setMinimumSectionSize(scale(40))
-                for i, width in enumerate(widths):
-                    header.resizeSection(i, round(width * value / previous))
-                for i in hidden:
-                    header.hideSection(i)
+        self.table.horizontalHeader().set_zoom(value)
+        self.artists_list.header().set_zoom(value)
         self.albums_grid.setIconSize(QSize(scale(150), scale(150)))
         self.albums_grid.setGridSize(QSize(scale(186), scale(216)))
         self.albums_grid.setSpacing(scale(6))
-        self.albums_list.setIconSize(QSize(scale(32), scale(32)))
         if previous != value and self._view_key == "albums":
             self._refresh_albums()
         self.player_layout.setContentsMargins(0, scale(4), 0, scale(8))
@@ -831,55 +786,37 @@ class MainWindow(QMainWindow):
         self._cover_pool.clear()
         self._album_cover_generation += 1
         self._album_cover_items = {}
-        grid = self.album_mode.isChecked()
-        view = self.album_views.currentWidget()
-        view.clear()
+        self.albums_grid.clear()
         albums = {}
         for track in self.model.tracks:
             key = (track.album, track.album_artist or track.artist)
             albums.setdefault(key, []).append(track)
-        size = scaled(150 if grid else 32, self._zoom)
-        if not grid:
-            view.setSortingEnabled(False)
-        for (album, artist), tracks in albums.items():
+        size = self.albums_grid.iconSize().width()
+        for (album, artist), tracks in sorted(
+            albums.items(), key=lambda item: (item[0][0] or "Unknown Album").lower()
+        ):
             track = tracks[0]
             name = album or "Unknown Album"
             artist_name = artist or "Unknown Artist"
             query = f"{tag_query('album', album, exact=True)} {tag_query('albumcredit', artist, exact=True)}"
-            icon = fallback_icon(name, size)
-            track_ids = [track.id for track in tracks]
-            if grid:
-                item = QListWidgetItem(f"{name}\\n{artist_name}")
-                item.setIcon(icon)
-                item.setData(Qt.UserRole, query)
-                item.setData(GROUP_TRACK_IDS, track_ids)
-                item.setTextAlignment(Qt.AlignHCenter)
-                view.addItem(item)
-            else:
-                item = LibraryGroupItem([name, artist_name])
-                item.setIcon(0, icon)
-                item.setData(0, Qt.UserRole, query)
-                item.setData(0, GROUP_TRACK_IDS, track_ids)
-                item.setData(2, Qt.DisplayRole, len(tracks))
-                view.addTopLevelItem(item)
+            item = QListWidgetItem(f"{name}\n{artist_name}")
+            item.setIcon(fallback_icon(name, size))
+            item.setData(Qt.UserRole, query)
+            item.setData(GROUP_TRACK_IDS, [track.id for track in tracks])
+            item.setTextAlignment(Qt.AlignHCenter)
+            item.setToolTip(track.path)
+            self.albums_grid.addItem(item)
             self._album_cover_items.setdefault(track.path, []).append(item)
             self._cover_pool.start(
                 AlbumCoverWorker(self._bridge, self._album_cover_generation, track.path, name, size)
             )
-        if grid:
-            view.sortItems(Qt.AscendingOrder)
-        else:
-            view.setSortingEnabled(True)
 
     def _on_album_cover(self, generation, path, image):
         if generation != self._album_cover_generation:
             return
         icon = QIcon(QPixmap.fromImage(image))
         for item in self._album_cover_items.get(path, []):
-            if isinstance(item, QListWidgetItem):
-                item.setIcon(icon)
-            else:
-                item.setIcon(0, icon)
+            item.setIcon(icon)
 
     def _refresh_artists(self):
         self.artists_list.clear()
@@ -896,12 +833,7 @@ class MainWindow(QMainWindow):
         self.artists_list.setSortingEnabled(True)
 
     def _album_activated(self, item):
-        query = (
-            item.data(Qt.UserRole)
-            if isinstance(item, QListWidgetItem)
-            else item.data(0, Qt.UserRole)
-        )
-        self._filter_to_tracks(query)
+        self._filter_to_tracks(item.data(Qt.UserRole))
 
     def _artist_activated(self, item):
         self._filter_to_tracks(item.data(0, Qt.UserRole))
@@ -1256,8 +1188,6 @@ class MainWindow(QMainWindow):
     def refresh_library(self, *, preserve_selection=False):
         if preserve_selection:
             view = self.views.currentWidget()
-            if self._view_key == "albums":
-                view = self.album_views.currentWidget()
             selected = view.selectionModel().selectedRows()
             selection_keys = (
                 {row.data(Qt.UserRole) for row in selected} if len(selected) > 1 else set()

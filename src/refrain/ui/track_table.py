@@ -1,8 +1,78 @@
-"""Track table with an optional, configurable album-art backdrop."""
+"""Library column layout and track table artwork."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QTableView
+from PySide6.QtWidgets import QHeaderView, QTableView
+
+from ..theme import scaled
+
+
+class LibraryHeader(QHeaderView):
+    def __init__(self, widths, fill_columns, parent):
+        super().__init__(Qt.Horizontal, parent)
+        self._widths = widths
+        self._fill_columns = fill_columns
+        self._zoom = 100
+        self._auto_fit = True
+        self.setSectionsMovable(True)
+        self.setFirstSectionMovable(True)
+        self.setSectionResizeMode(QHeaderView.Interactive)
+        self.setStretchLastSection(False)
+        self.setMinimumSectionSize(40)
+
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.timeout.connect(self._fit_columns)
+        self.geometriesChanged.connect(self._fit_timer.start)
+        self.sectionResized.connect(lambda *_: self._fit_timer.start())
+
+    def set_zoom(self, zoom):
+        if zoom == self._zoom:
+            return
+        previous, self._zoom = self._zoom, zoom
+        if self._auto_fit:
+            self.setMinimumSectionSize(scaled(40, zoom))
+            self._fit_timer.start()
+            return
+
+        hidden = [column for column in range(self.count()) if self.isSectionHidden(column)]
+        for column in hidden:
+            self.showSection(column)
+        widths = [self.sectionSize(column) for column in range(self.count())]
+        self.setMinimumSectionSize(scaled(40, zoom))
+        for column, width in enumerate(widths):
+            self.resizeSection(column, round(width * zoom / previous))
+        for column in hidden:
+            self.hideSection(column)
+
+    def _fit_columns(self):
+        if not self._auto_fit:
+            return
+        widths = {
+            column: scaled(width, self._zoom)
+            for column, width in enumerate(self._widths)
+            if column < self.count() and not self.isSectionHidden(column)
+        }
+        if not widths:
+            return
+        fill = [column for column in self._fill_columns if column in widths] or list(widths)
+        share, remainder = divmod(max(0, self.viewport().width() - sum(widths.values())), len(fill))
+        for index, column in enumerate(fill):
+            widths[column] += share + int(index < remainder)
+        for column, width in widths.items():
+            self.resizeSection(column, width)
+
+    def mouseMoveEvent(self, event):
+        before = self.length()
+        super().mouseMoveEvent(event)
+        if before != self.length():
+            self._auto_fit = False
+
+    def mouseDoubleClickEvent(self, event):
+        before = self.length()
+        super().mouseDoubleClickEvent(event)
+        if before != self.length():
+            self._auto_fit = False
 
 
 class TrackTableView(QTableView):
