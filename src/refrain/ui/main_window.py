@@ -1113,16 +1113,6 @@ class MainWindow(QMainWindow):
         titles.addWidget(self.artist_label)
         now_top.addLayout(titles, 1)
         now_playing.addLayout(now_top)
-
-        feedback = getattr(self, "playlist_feedback", None)
-        if feedback is None:
-            feedback = self.playlist_feedback = QLabel()
-            feedback.setObjectName("playlistFeedback")
-            feedback.setWordWrap(True)
-        feedback.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        feedback.setMinimumWidth(0)
-        feedback.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        now_playing.addWidget(feedback)
         controls.addLayout(now_playing, 1)
 
         style = self.style()
@@ -1182,7 +1172,16 @@ class MainWindow(QMainWindow):
             self._refresh_transport_icons()
         transport.addLayout(transport_row)
         controls.addLayout(transport)
-        controls.addStretch(1)
+
+        feedback = getattr(self, "playlist_feedback", None)
+        if feedback is None:
+            feedback = self.playlist_feedback = QLabel()
+            feedback.setObjectName("playlistFeedback")
+            feedback.setWordWrap(True)
+        feedback.setAlignment(Qt.AlignCenter)
+        feedback.setMinimumWidth(0)
+        feedback.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        controls.addWidget(feedback, 1)
 
         controls.addSpacing(16)
         self.volume_spacing = controls.itemAt(controls.count() - 1)

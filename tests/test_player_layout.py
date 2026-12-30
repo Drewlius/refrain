@@ -42,9 +42,9 @@ def test_transport_controls_do_not_move_for_long_track_labels():
     window.playlist_feedback.setText("Added 1 to Playlist.")
     window.playlist_feedback.show()
     _app.processEvents()
-    assert window.playlist_feedback.alignment() & Qt.AlignLeft
-    assert window.playlist_feedback.geometry().top() > window.artist_label.geometry().bottom()
-    assert window.playlist_feedback.geometry().left() == window.cover_label.geometry().left()
+    assert window.playlist_feedback.alignment() & Qt.AlignHCenter
+    assert window.playlist_feedback.geometry().left() > window.favorite_button.geometry().right()
+    assert window.playlist_feedback.geometry().right() < window.volume.geometry().left()
 
     window.title_label.setText("An extremely long track title " * 30)
     window.artist_label.setText("An extremely long artist and album label " * 20)
