@@ -529,7 +529,6 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self):
         menu_bar = self.menuBar()
-        menu_bar.setNativeMenuBar(False)
         file_menu = menu_bar.addMenu("&File")
         file_menu.addAction("Add Folder…", self.add_folder)
         file_menu.addAction("Add Files…", self.add_files)
@@ -546,11 +545,14 @@ class MainWindow(QMainWindow):
         for key, button in self._nav_buttons.items():
             view_menu.addAction(button.text(), lambda checked=False, key=key: self.show_view(key))
         view_menu.addSeparator()
-        zoom_action = QWidgetAction(view_menu)
-        self.menu_zoom = ZoomControl(display_zoom(self.settings))
-        self.menu_zoom.changed.connect(self._save_zoom)
-        zoom_action.setDefaultWidget(self.menu_zoom)
-        view_menu.addAction(zoom_action)
+        self.menu_zoom = None
+        if not menu_bar.isNativeMenuBar():
+            zoom_action = QWidgetAction(view_menu)
+            self.menu_zoom = ZoomControl(display_zoom(self.settings))
+            self.menu_zoom.changed.connect(self._save_zoom)
+            zoom_action.setDefaultWidget(self.menu_zoom)
+            view_menu.addAction(zoom_action)
+        view_menu.addAction("Display Zoom…", lambda: self.show_settings(display=True))
         view_menu.addAction("Zoom In", lambda: self._save_zoom(self._zoom + ZOOM_STEP), "Ctrl++")
         view_menu.addAction("Zoom Out", lambda: self._save_zoom(self._zoom - ZOOM_STEP), "Ctrl+-")
         view_menu.addAction("Reset Zoom", lambda: self._save_zoom(100), "Ctrl+0")
@@ -570,10 +572,11 @@ class MainWindow(QMainWindow):
         previous = self._zoom
         self._zoom = value
         apply_theme(self.app, self.settings.value("theme", "System"), value)
-        self.menu_zoom.blockSignals(True)
-        self.menu_zoom.set_value(value)
-        self.menu_zoom.blockSignals(False)
-        self.menu_zoom.setMinimumWidth(scaled(200, value))
+        if self.menu_zoom is not None:
+            self.menu_zoom.blockSignals(True)
+            self.menu_zoom.set_value(value)
+            self.menu_zoom.blockSignals(False)
+            self.menu_zoom.setMinimumWidth(scaled(200, value))
 
         def scale(pixels):
             return scaled(pixels, value)
@@ -704,7 +707,7 @@ class MainWindow(QMainWindow):
             self.show_view("tracks")
         self.refresh_playlists()
 
-    def show_settings(self):
+    def show_settings(self, *, display=False):
         self.settings_dialog = dialog = SettingsDialog(
             self.settings,
             self,
@@ -716,6 +719,8 @@ class MainWindow(QMainWindow):
                 ("Reset All ‘Don’t Ask Again’ Prompts", self._reset_library_prompts),
             ),
         )
+        if display:
+            dialog.tabs.setCurrentIndex(dialog.display_tab)
         dialog.zoom_changed.connect(self._apply_zoom)
         if dialog.exec():
             self.scrobbler.configure(

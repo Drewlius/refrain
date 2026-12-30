@@ -75,6 +75,7 @@ class SettingsDialog(QDialog):
         dj.addWidget(self._build_dj_group())
         dj.addWidget(self._build_voice_group())
         dj.addStretch()
+        self.display_tab = self.tabs.count()
         display = self._add_tab("Display", QVBoxLayout())
         form = QFormLayout()
         self.theme = QComboBox()
