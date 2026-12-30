@@ -323,12 +323,47 @@ def test_albums_opens_the_original_artwork_wall(window):
     grid = window.albums_grid
     assert window.views.currentWidget() is grid
     assert grid.iconSize() == QSize(150, 150)
-    assert grid.gridSize() == QSize(186, 216)
+    assert grid.gridSize().height() == 216
+    assert grid.gridSize().width() >= 186
     assert grid.item(0).text() == "Album\nArtist"
     assert not grid.item(0).icon().isNull()
     window._album_activated(grid.item(0))
     assert window.views.currentWidget() is window.table
     assert len(window.model.tracks) == 3
+
+
+def test_album_wall_fills_the_window_width(window):
+    window, library, _player = window
+    for number in range(12):
+        library._upsert(
+            f"/music/Wall {number}.mp3",
+            Tags(title=f"Wall {number}", album=f"Wall Album {number}", artist="Wall Artist"),
+            1.0,
+            100,
+        )
+    window.show()
+    window.show_view("albums")
+    grid = window.albums_grid
+    assert grid.count() >= 12
+
+    def right_gap():
+        rects = [grid.visualItemRect(grid.item(i)) for i in range(grid.count())]
+        return (
+            grid.viewport().width()
+            - 1
+            - max(r.right() for r in rects)
+            - min(r.left() for r in rects)
+        )
+
+    for width in (900, 1250, 1600):
+        window.resize(width, 700)
+        _app.processEvents()
+        _app.processEvents()
+        assert right_gap() <= 24
+
+    window._apply_zoom(150)
+    _app.processEvents()
+    assert right_gap() <= 24
 
 
 def test_album_wall_and_track_background_share_disk_cache(window, tmp_path, monkeypatch):

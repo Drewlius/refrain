@@ -485,7 +485,8 @@ class MainWindow(QMainWindow):
         self.albums_grid.setMovement(QListWidget.Static)
         self.albums_grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.albums_grid.setWordWrap(True)
-        self.albums_grid.setSpacing(6)
+        self.albums_grid.setSpacing(0)
+        self.albums_grid.viewport().installEventFilter(self)
         self.albums_grid.itemActivated.connect(self._album_activated)
 
         self.artists_list = self._build_artists_list()
@@ -591,8 +592,7 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().set_zoom(value)
         self.artists_list.header().set_zoom(value)
         self.albums_grid.setIconSize(QSize(scale(150), scale(150)))
-        self.albums_grid.setGridSize(QSize(scale(186), scale(216)))
-        self.albums_grid.setSpacing(scale(6))
+        self._fit_album_wall()
         if previous != value and self._view_key == "albums":
             self._refresh_albums()
         self.player_layout.setContentsMargins(0, scale(4), 0, scale(8))
@@ -810,6 +810,7 @@ class MainWindow(QMainWindow):
             self._cover_pool.start(
                 AlbumCoverWorker(self._bridge, self._album_cover_generation, track.path, name, size)
             )
+        self._fit_album_wall()
 
     def _on_album_cover(self, generation, path, image):
         if generation != self._album_cover_generation:
@@ -1956,9 +1957,25 @@ class MainWindow(QMainWindow):
                 lambda checked, c=column: self.table.setColumnHidden(c, not checked)
             )
 
+    def _fit_album_wall(self):
+        width = self.albums_grid.viewport().width()
+        if width <= 0:
+            return
+        reserve = (
+            self.albums_grid.verticalScrollBar().sizeHint().width()
+            + 2 * self.albums_grid.frameWidth()
+            + 4
+        )
+        available = width - reserve
+        target = scaled(186, self._zoom)
+        columns = max(1, available // target)
+        self.albums_grid.setGridSize(QSize(available // columns, scaled(216, self._zoom)))
+
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Resize and watched is self.table.viewport():
             self.empty_label.resize(event.size())
+        if event.type() == QEvent.Resize and watched is self.albums_grid.viewport():
+            self._fit_album_wall()
         return super().eventFilter(watched, event)
 
     def _header_menu(self, pos):
