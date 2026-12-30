@@ -130,15 +130,13 @@ def test_recent_plays_view_lists_and_plays_persistent_history(window):
 
     window.show_view("recent")
 
-    assert list(window._nav_buttons) == ["tracks", "albums", "artists", "recent"]
-    assert window.views.currentWidget() is window.recent_list
-    assert window.recent_list.count() == 3
-    assert [window.recent_list.item(i).data(Qt.UserRole).title for i in range(3)] == ["A", "B", "A"]
+    assert window.views.currentWidget() is window.table
+    assert [track.title for track in window.model.tracks] == ["A", "B", "A"]
 
-    window._recent_activated(window.recent_list.item(1))
+    window._row_activated(window.model.index(1, 0))
     assert window._current.id == b.id
     assert player.played[-1] == b.path
-    assert window._queue == window._recent_tracks
+    assert [track.id for track in window._queue] == [a.id, b.id, a.id]
 
 
 def test_recent_plays_empty_state_does_not_start_playback(window):
@@ -146,9 +144,9 @@ def test_recent_plays_empty_state_does_not_start_playback(window):
 
     window.show_view("recent")
 
-    assert window.recent_list.count() == 1
-    assert window.recent_list.item(0).text() == "No recent plays yet."
-    window._recent_activated(window.recent_list.item(0))
+    assert not window.model.tracks
+    assert window.empty_label.text() == "No recent plays yet."
+    window.play_pause()
     assert player.played == []
 
 
@@ -241,3 +239,75 @@ def test_playback_status_clears_stale_metadata_while_waiting_for_intro(window, m
     }
     assert window._on_control_command({"action": "clear_announcements"}) == {"cleared": 1}
     assert json.loads(mcp_server.playback_status())["title"] == upcoming.title
+
+
+def test_repeat_once_replays_one_track_then_advances(window):
+    window, library, _player = window
+    tracks = library.tracks()
+    window.play_track(tracks[0], queue=tracks)
+
+    window.repeat_button.click()
+    assert window.repeat_button.isChecked()
+    window.repeat_button.click()
+    assert not window.repeat_button.isChecked()
+    assert window.repeat_button.property("repeatOnce")
+
+    window.next_track(automatic=True)
+    assert window._current is tracks[0]
+    assert not window.repeat_button.property("repeatOnce")
+    window.next_track(automatic=True)
+    assert window._current is tracks[1]
+
+
+def test_previous_restarts_then_uses_playback_history(window):
+    window, library, player = window
+    tracks = library.tracks()
+    window.play_track(tracks[0], queue=tracks)
+    window.play_track(tracks[1])
+    player.position = 10
+
+    window.previous_track()
+    assert window._current is tracks[1]
+    assert player.seeks == [0]
+
+    # The previous position can still be reported just after seeking.
+    player.position = 10
+    window.previous_track()
+    assert window._current is tracks[0]
+
+
+def test_music_views_filter_and_sort_qualified_plays(window):
+    window, library, _player = window
+    first, second, third = library.tracks()
+    library.record_play(first.id)
+    library.record_play(third.id)
+    library.record_play(third.id)
+
+    window.show_view("top")
+    assert [track.id for track in window.model.tracks] == [third.id, first.id]
+    window.show_view("least")
+    assert [track.id for track in window.model.tracks] == [second.id, first.id, third.id]
+    window.show_view("tracks")
+    window.search.setText('artist:"Artist" title:B album:Album')
+    assert [track.id for track in window.model.tracks] == [second.id]
+    window.search.clear()
+    window.table.horizontalHeader().sectionClicked.emit(0)
+    window.table.horizontalHeader().sectionClicked.emit(0)
+    assert [track.id for track in window.model.tracks] == [third.id, second.id, first.id]
+
+
+def test_mcp_playlist_plays_without_being_shown(window):
+    window, library, player = window
+    track = library.tracks()[0]
+    hidden, _ = library.create_playlist("DJ Set", [track.id], owned_by_mcp=True)
+    visible = library.create_playlist("Favourites")
+    window.refresh_playlists()
+
+    assert window.playlists_list.count() == 1
+    assert window.playlists_list.item(0).data(Qt.UserRole) == visible
+    window.show_view("artists")
+    assert window._on_control_command({"action": "play_playlist", "playlist_id": hidden}) == {
+        "state": "started"
+    }
+    assert window.views.currentWidget() is window.artists_list
+    assert player.played == [track.path]

@@ -528,14 +528,15 @@ class Library:
             ).fetchall()
         return {r["track_id"]: (r["count"], r["last"]) for r in rows}
 
-    def top_tracks(self, limit=25):
+    def top_tracks(self, limit=25, *, first_to_count=False):
         """Most-played tracks, most plays first."""
+        tie_break = "MAX(p.id), t.id" if first_to_count else "last_played DESC, t.id"
         with self._lock:
             rows = self._conn.execute(
-                """
+                f"""
                 SELECT t.*, COUNT(p.id) AS play_count, MAX(p.played_at) AS last_played
                 FROM plays p JOIN tracks t ON t.id = p.track_id
-                GROUP BY p.track_id ORDER BY play_count DESC, last_played DESC LIMIT ?
+                GROUP BY p.track_id ORDER BY play_count DESC, {tie_break} LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
@@ -547,6 +548,19 @@ class Library:
             }
             for r in rows
         ]
+
+    def least_played_tracks(self, limit=100):
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.* FROM tracks t LEFT JOIN plays p ON t.id = p.track_id
+                GROUP BY t.id
+                ORDER BY COUNT(p.id), t.title COLLATE NOCASE, t.artist COLLATE NOCASE, t.id
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [Track.from_row(row) for row in rows]
 
     def recent_plays(self, limit=50):
         """Most recent qualified listens, newest first."""

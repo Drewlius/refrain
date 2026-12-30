@@ -3,6 +3,7 @@
 import logging
 import multiprocessing
 import random
+import re
 import threading
 import time
 from pathlib import Path
@@ -11,6 +12,7 @@ from uuid import uuid4
 from PySide6.QtCore import (
     QAbstractTableModel,
     QEasingCurve,
+    QEvent,
     QModelIndex,
     QObject,
     QParallelAnimationGroup,
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -54,6 +57,8 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
     QWidgetAction,
@@ -64,6 +69,7 @@ from ..control import ControlServer
 from ..dj import dj_preferences
 from ..library import Track
 from ..scrobbler import Scrobbler, qualifies_for_scrobble
+from ..search import tag_query, track_filter
 from ..tags import SUPPORTED_EXTENSIONS, read_tags, write_tags
 from ..theme import ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, apply_theme, display_zoom, scaled
 from ..tts import play_wav, release_reverb, synthesize_announcement
@@ -75,7 +81,33 @@ from .track_table import TrackTableView
 
 log = logging.getLogger(__name__)
 
-COLUMNS = ["Title", "Artist", "Album", "Track", "Year", "Genre", "Length", "Plays"]
+COLUMNS = ["Title", "Artist", "Album", "Track", "Date", "Genre", "Length", "Plays"]
+COLUMN_WIDTHS = (230, 175, 185, 70, 105, 100, 75, 60)
+SORT_FIELDS = ("title", "artist", "album", "track", "year", "genre", "duration")
+
+
+def natural_key(value):
+    if isinstance(value, (int, float)):
+        return value
+    return tuple(
+        int(part) if i % 2 else part
+        for i, part in enumerate(re.split(r"([0-9]+)", value.casefold()))
+    )
+
+
+def configure_header(header):
+    header.setSectionsMovable(True)
+    header.setFirstSectionMovable(True)
+    header.setSectionResizeMode(QHeaderView.Interactive)
+    header.setStretchLastSection(False)
+
+
+class LibraryGroupItem(QTreeWidgetItem):
+    def __lt__(self, other):
+        column = self.treeWidget().sortColumn()
+        return natural_key(self.data(column, Qt.DisplayRole)) < natural_key(
+            other.data(column, Qt.DisplayRole)
+        )
 
 
 def format_duration(seconds):
@@ -89,11 +121,38 @@ class TracksModel(QAbstractTableModel):
         self._tracks = []
         self._play_counts = {}
 
-    def set_tracks(self, tracks, play_counts=None):
+    def set_tracks(self, tracks, play_counts=None, sort=None):
         self.beginResetModel()
         self._tracks = tracks
         self._play_counts = play_counts or {}
+        if sort is not None:
+            self._tracks = sorted(self._tracks, **self._sort_options(*sort))
         self.endResetModel()
+
+    def _sort_options(self, column, order):
+        def key(track):
+            if column == len(SORT_FIELDS):
+                return self._play_counts.get(track.id, (0, 0))[0]
+            return natural_key(getattr(track, SORT_FIELDS[column]))
+
+        return {"key": key, "reverse": order == Qt.DescendingOrder}
+
+    def sort(self, column, order=Qt.AscendingOrder):
+        self.layoutAboutToBeChanged.emit()
+        persistent = self.persistentIndexList()
+        options = self._sort_options(column, order)
+        key = options["key"]
+        rows = sorted(
+            range(len(self._tracks)),
+            key=lambda row: key(self._tracks[row]),
+            reverse=options["reverse"],
+        )
+        positions = {old: new for new, old in enumerate(rows)}
+        self._tracks = [self._tracks[row] for row in rows]
+        self.changePersistentIndexList(
+            persistent, [self.index(positions[index.row()], index.column()) for index in persistent]
+        )
+        self.layoutChanged.emit()
 
     def track_at(self, row):
         if 0 <= row < len(self._tracks):
@@ -188,6 +247,7 @@ class _Bridge(QObject):
     mpris_action = Signal(str, object)
     announcement_ready = Signal(object)
     album_cover_ready = Signal(int, str, object)
+    reveal_failed = Signal(str)
 
 
 class MainWindow(QMainWindow):
@@ -215,6 +275,8 @@ class MainWindow(QMainWindow):
         self._floating_cover = None
         self._really_quit = False
         self._view_playlist = None  # playlist id when viewing a playlist
+        self._view_key = "tracks"
+        self._track_sorts = {}
         self._play_started = None  # (track, monotonic) for play-history tracking
         self._pending_announcements = {}
         self._ready_announcements = {}
@@ -266,7 +328,7 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
 
         # ------------------------------------------------------------- sidebar
-        self.sidebar = sidebar = QFrame()
+        sidebar = QFrame()
         sidebar.setObjectName("sideBar")
         self.side_layout = side = QVBoxLayout(sidebar)
         side.setContentsMargins(14, 18, 14, 14)
@@ -286,6 +348,8 @@ class MainWindow(QMainWindow):
             ("albums", "Albums"),
             ("artists", "Artists"),
             ("recent", "Recent Plays"),
+            ("top", "Top Plays"),
+            ("least", "Least Played"),
         ]:
             button = QPushButton(label)
             button.setObjectName("navButton")
@@ -349,11 +413,28 @@ class MainWindow(QMainWindow):
         content.setContentsMargins(16, 12, 16, 0)
         content.setSpacing(10)
 
+        search_row = QHBoxLayout()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search title, artist, album, genre…")
+        self.search.setPlaceholderText("Search your music…")
+        self.search.setToolTip('Try artist:"An Artist" album:"An Album" year:2020 genre:rock')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_library)
-        content.addWidget(self.search)
+        search_row.addWidget(self.search, 1)
+        advanced = QPushButton("Advanced Search…")
+        advanced.clicked.connect(self._advanced_search)
+        search_row.addWidget(advanced)
+        content.addLayout(search_row)
+
+        self.playlist_feedback = QLabel()
+        self.playlist_feedback.setObjectName("playlistFeedback")
+        self.playlist_feedback.setAlignment(Qt.AlignCenter)
+        self.playlist_feedback.setWordWrap(True)
+        self.playlist_feedback.hide()
+        content.addWidget(self.playlist_feedback)
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self.playlist_feedback.hide)
+
         self.import_button = QPushButton("Select a music folder to scan…")
         self.import_button.setObjectName("accentButton")
         self.import_button.clicked.connect(self.add_folder)
@@ -368,14 +449,14 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(32)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        for column in (3, 4, 5):  # Track number, Year, Genre hidden until wanted
-            self.table.setColumnHidden(column, True)
-        for column in (6, 7):
-            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
         header = self.table.horizontalHeader()
+        configure_header(header)
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(self._sort_tracks)
+        for column, width in enumerate(COLUMN_WIDTHS):
+            header.resizeSection(column, width)
+        for column in (3, 4, 5):
+            self.table.setColumnHidden(column, True)
         header.setContextMenuPolicy(Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
         self.table.doubleClicked.connect(self._row_activated)
@@ -386,6 +467,8 @@ class MainWindow(QMainWindow):
         self.empty_label.setObjectName("emptyState")
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setVisible(False)
+        self.empty_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.table.viewport().installEventFilter(self)
 
         self.albums_grid = QListWidget()
         self.albums_grid.setObjectName("albumGrid")
@@ -398,21 +481,27 @@ class MainWindow(QMainWindow):
         self.albums_grid.setSpacing(6)
         self.albums_grid.itemActivated.connect(self._album_activated)
 
-        self.artists_list = QListWidget()
-        self.artists_list.setObjectName("artistList")
-        self.artists_list.setIconSize(QSize(40, 40))
+        self.albums_list = self._group_list(("Album", "Album Artist", "Tracks"))
+        self.albums_list.itemActivated.connect(self._album_activated)
+        self.artists_list = self._group_list(("Artist", "Tracks"))
         self.artists_list.itemActivated.connect(self._artist_activated)
 
-        self.recent_list = QListWidget()
-        self.recent_list.setObjectName("recentList")
-        self.recent_list.itemActivated.connect(self._recent_activated)
-        self._recent_tracks = []
+        albums_page = QWidget()
+        albums_layout = QVBoxLayout(albums_page)
+        albums_layout.setContentsMargins(0, 0, 0, 0)
+        self.album_mode = QPushButton("Artwork Grid")
+        self.album_mode.setCheckable(True)
+        self.album_mode.toggled.connect(self._album_mode_changed)
+        albums_layout.addWidget(self.album_mode, alignment=Qt.AlignRight)
+        self.album_views = QStackedWidget()
+        self.album_views.addWidget(self.albums_list)
+        self.album_views.addWidget(self.albums_grid)
+        albums_layout.addWidget(self.album_views, 1)
 
         self.views = QStackedWidget()
         self.views.addWidget(self.table)
-        self.views.addWidget(self.albums_grid)
+        self.views.addWidget(albums_page)
         self.views.addWidget(self.artists_list)
-        self.views.addWidget(self.recent_list)
         content.addWidget(self.views, 1)
 
         self.player_layout = self._build_player_bar()
@@ -420,6 +509,23 @@ class MainWindow(QMainWindow):
         root.addLayout(content, 1)
         self.setCentralWidget(central)
         self.statusBar().showMessage("Add a folder to get started.")
+
+    def _group_list(self, columns):
+        view = QTreeWidget()
+        view.setRootIsDecorated(False)
+        view.setAlternatingRowColors(True)
+        view.setHeaderLabels(columns)
+        configure_header(view.header())
+        widths = (265, 190, 85) if len(columns) == 3 else (265, 85)
+        for column, width in enumerate(widths):
+            view.header().resizeSection(column, width)
+        view.setSortingEnabled(True)
+        view.sortItems(0, Qt.AscendingOrder)
+        return view
+
+    def _album_mode_changed(self, grid):
+        self.album_views.setCurrentIndex(int(grid))
+        self._refresh_albums()
 
     def _build_menu(self):
         menu_bar = self.menuBar()
@@ -482,10 +588,27 @@ class MainWindow(QMainWindow):
         self.content_layout.setContentsMargins(scale(16), scale(12), scale(16), 0)
         self.content_layout.setSpacing(scale(10))
         self.table.verticalHeader().setDefaultSectionSize(scale(32))
+        if previous != value:
+            for header in (
+                self.table.horizontalHeader(),
+                self.albums_list.header(),
+                self.artists_list.header(),
+            ):
+                hidden = [i for i in range(header.count()) if header.isSectionHidden(i)]
+                for i in hidden:
+                    header.showSection(i)
+                widths = [header.sectionSize(i) for i in range(header.count())]
+                header.setMinimumSectionSize(scale(40))
+                for i, width in enumerate(widths):
+                    header.resizeSection(i, round(width * value / previous))
+                for i in hidden:
+                    header.hideSection(i)
         self.albums_grid.setIconSize(QSize(scale(150), scale(150)))
         self.albums_grid.setGridSize(QSize(scale(186), scale(216)))
         self.albums_grid.setSpacing(scale(6))
-        self.artists_list.setIconSize(QSize(scale(40), scale(40)))
+        self.albums_list.setIconSize(QSize(scale(32), scale(32)))
+        if previous != value and self._view_key == "albums":
+            self._refresh_albums()
         self.player_layout.setContentsMargins(0, scale(4), 0, scale(8))
         self.cover_label.setFixedSize(scale(56), scale(56))
         self.shuffle_button.setFixedSize(scale(76), scale(30))
@@ -516,8 +639,9 @@ class MainWindow(QMainWindow):
         self._cancel_cover_animation()
         self._nav_buttons[key].setChecked(True)
         self._view_playlist = None
+        self._view_key = key
         self.playlists_list.clearSelection()
-        self.views.setCurrentIndex({"tracks": 0, "albums": 1, "artists": 2, "recent": 3}[key])
+        self.views.setCurrentIndex({"albums": 1, "artists": 2}.get(key, 0))
         self.refresh_library()
 
     # ------------------------------------------------------------------ playlists
@@ -552,6 +676,7 @@ class MainWindow(QMainWindow):
 
     def show_playlist(self, playlist_id):
         self._view_playlist = playlist_id
+        self._view_key = "playlist"
         self.views.setCurrentIndex(0)
         for button in self._nav_buttons.values():
             button.setChecked(False)
@@ -670,85 +795,84 @@ class MainWindow(QMainWindow):
             self._finish_cover_animation()
 
     def _refresh_albums(self):
+        self._cover_pool.clear()
         self._album_cover_generation += 1
         self._album_cover_items = {}
-        self.albums_grid.clear()
+        grid = self.album_mode.isChecked()
+        view = self.album_views.currentWidget()
+        view.clear()
         albums = {}
         for track in self.model.tracks:
-            key = (track.album or "Unknown Album", track.album_artist or track.artist)
-            albums.setdefault(key, track)
-        for (album, artist), track in sorted(albums.items(), key=lambda kv: kv[0][0].lower()):
-            item = QListWidgetItem(f"{album}\n{artist or 'Unknown Artist'}")
-            item.setIcon(fallback_icon(album, 150))
-            item.setData(Qt.UserRole, album)
-            item.setTextAlignment(Qt.AlignHCenter)
-            item.setToolTip(track.path)
-            self.albums_grid.addItem(item)
+            key = (track.album, track.album_artist or track.artist)
+            albums.setdefault(key, []).append(track)
+        size = scaled(150 if grid else 32, self._zoom)
+        if not grid:
+            view.setSortingEnabled(False)
+        for (album, artist), tracks in albums.items():
+            track = tracks[0]
+            name = album or "Unknown Album"
+            artist_name = artist or "Unknown Artist"
+            query = f"{tag_query('album', album, exact=True)} {tag_query('albumcredit', artist, exact=True)}"
+            icon = fallback_icon(name, size)
+            if grid:
+                item = QListWidgetItem(f"{name}\\n{artist_name}")
+                item.setIcon(icon)
+                item.setData(Qt.UserRole, query)
+                item.setTextAlignment(Qt.AlignHCenter)
+                view.addItem(item)
+            else:
+                item = LibraryGroupItem([name, artist_name])
+                item.setIcon(0, icon)
+                item.setData(0, Qt.UserRole, query)
+                item.setData(2, Qt.DisplayRole, len(tracks))
+                view.addTopLevelItem(item)
             self._album_cover_items.setdefault(track.path, []).append(item)
             self._cover_pool.start(
-                AlbumCoverWorker(
-                    self._bridge,
-                    self._album_cover_generation,
-                    track.path,
-                    album,
-                    150,
-                )
+                AlbumCoverWorker(self._bridge, self._album_cover_generation, track.path, name, size)
             )
+        if grid:
+            view.sortItems(Qt.AscendingOrder)
+        else:
+            view.setSortingEnabled(True)
 
     def _on_album_cover(self, generation, path, image):
         if generation != self._album_cover_generation:
             return
+        icon = QIcon(QPixmap.fromImage(image))
         for item in self._album_cover_items.get(path, []):
-            item.setIcon(QIcon(QPixmap.fromImage(image)))
+            if isinstance(item, QListWidgetItem):
+                item.setIcon(icon)
+            else:
+                item.setIcon(0, icon)
 
     def _refresh_artists(self):
         self.artists_list.clear()
         counts = {}
         for track in self.model.tracks:
-            name = track.artist or "Unknown Artist"
-            counts[name] = counts.get(name, 0) + 1
-        for artist, count in sorted(counts.items(), key=lambda kv: kv[0].lower()):
-            item = QListWidgetItem(f"{artist}    ({count} tracks)")
-            item.setData(Qt.UserRole, artist)
-            self.artists_list.addItem(item)
-
-    def _refresh_recent_plays(self):
-        self.recent_list.clear()
-        needle = self.search.text().strip().lower()
-        rows = self.library.recent_plays()
-        if needle:
-            rows = [
-                row
-                for row in rows
-                if needle
-                in f"{row['track'].title} {row['track'].artist} {row['track'].album} {row['track'].genre}".lower()
-            ]
-        self._recent_tracks = [row["track"] for row in rows]
-        for track in self._recent_tracks:
-            artist = track.artist or "Unknown Artist"
-            album = track.album or "Unknown Album"
-            item = QListWidgetItem(f"{track.title} · {artist} · {album}")
-            item.setData(Qt.UserRole, track)
-            item.setToolTip(track.path)
-            self.recent_list.addItem(item)
-        if not rows:
-            item = QListWidgetItem("No recent plays yet.")
-            item.setFlags(Qt.NoItemFlags)
-            self.recent_list.addItem(item)
-
-    def _recent_activated(self, item):
-        track = item.data(Qt.UserRole)
-        if track is not None:
-            self.play_track(track, queue=self._recent_tracks)
+            counts[track.artist] = counts.get(track.artist, 0) + 1
+        self.artists_list.setSortingEnabled(False)
+        for artist, count in counts.items():
+            item = LibraryGroupItem([artist or "Unknown Artist"])
+            item.setData(1, Qt.DisplayRole, count)
+            item.setData(0, Qt.UserRole, tag_query("artist", artist, exact=True))
+            self.artists_list.addTopLevelItem(item)
+        self.artists_list.setSortingEnabled(True)
 
     def _album_activated(self, item):
-        self._filter_to_tracks(item)
+        query = (
+            item.data(Qt.UserRole)
+            if isinstance(item, QListWidgetItem)
+            else item.data(0, Qt.UserRole)
+        )
+        self._filter_to_tracks(query)
 
     def _artist_activated(self, item):
-        self._filter_to_tracks(item)
+        self._filter_to_tracks(item.data(0, Qt.UserRole))
 
-    def _filter_to_tracks(self, item):
-        self.search.setText(item.data(Qt.UserRole))
+    def _filter_to_tracks(self, query):
+        self.search.blockSignals(True)
+        self.search.setText(query)
+        self.search.blockSignals(False)
         self.show_view("tracks")
 
     def _build_player_bar(self):
@@ -864,6 +988,7 @@ class MainWindow(QMainWindow):
         self._bridge.mpris_action.connect(self._on_mpris_action)
         self._bridge.announcement_ready.connect(self._on_announcement_ready)
         self._bridge.album_cover_ready.connect(self._on_album_cover)
+        self._bridge.reveal_failed.connect(self._open_track_folder)
         self.player.on_event = lambda name, value: self._bridge.player_event.emit(name, value)
         self.scrobbler.on_status = lambda msg: self._bridge.player_event.emit("status", msg)
         self.mpris.callbacks = {
@@ -1052,33 +1177,90 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ library
 
+    def _advanced_search(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Advanced Search")
+        layout = QVBoxLayout(dialog)
+        example = QLabel(
+            'Combine tag filters, for example: artist:"An Artist" date:2020 genre:rock'
+        )
+        example.setWordWrap(True)
+        layout.addWidget(example)
+        form = QFormLayout()
+        fields = {}
+        for field, label in (
+            ("title", "Title"),
+            ("artist", "Artist"),
+            ("album", "Album"),
+            ("albumartist", "Album Artist"),
+            ("date", "Date"),
+            ("genre", "Genre"),
+            ("track", "Track Number"),
+        ):
+            fields[field] = QLineEdit()
+            form.addRow(label, fields[field])
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec():
+            query = " ".join(
+                tag_query(field, entry.text().strip())
+                for field, entry in fields.items()
+                if entry.text().strip()
+            )
+            self.search.setText(query)
+        dialog.deleteLater()
+
     def refresh_library(self):
         if self._view_playlist is not None:
             tracks = self.library.playlist_tracks(self._view_playlist)
-            needle = self.search.text().strip().lower()
-            if needle:
-                tracks = [
-                    t
-                    for t in tracks
-                    if needle in f"{t.title} {t.artist} {t.album} {t.genre}".lower()
-                ]
+        elif self._view_key == "recent":
+            tracks = [row["track"] for row in self.library.recent_plays()]
+        elif self._view_key == "top":
+            tracks = [row["track"] for row in self.library.top_tracks(100, first_to_count=True)]
+        elif self._view_key == "least":
+            tracks = self.library.least_played_tracks(100)
         else:
-            tracks = self.library.tracks(self.search.text().strip())
-        self.model.set_tracks(tracks, self.library.play_counts())
+            tracks = self.library.tracks()
+        search = self.search.text().strip()
+        needs_import = not tracks and self._view_key == "tracks"
+        if search:
+            tracks = list(filter(track_filter(search), tracks))
+        sort = self._track_sorts.get(self._view_playlist or self._view_key)
+        self.model.set_tracks(tracks, self.library.play_counts(), sort)
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(sort is not None)
+        header.setSortIndicator(*(sort or (-1, Qt.AscendingOrder)))
         total = format_duration(sum(t.duration for t in tracks))
         self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
-        needs_import = not tracks and not self.search.text().strip() and self._view_playlist is None
-        self.import_button.setVisible(needs_import and not self.library.sources())
+        self.import_button.setVisible(needs_import)
+        empty_text = {
+            "recent": "No recent plays yet.",
+            "top": "No qualified plays yet.",
+            "least": "No tracks in the library.",
+        }.get(self._view_key, "No tracks to show.")
+        self.empty_label.setText("No tracks match your search." if search else empty_text)
         self.empty_label.setVisible(not tracks)
-        if not tracks:
-            self.empty_label.resize(self.table.viewport().size())
-            self.empty_label.move(0, 0)
-        if self.views.currentIndex() == 1:
+        if self._view_key == "albums":
             self._refresh_albums()
-        elif self.views.currentIndex() == 2:
+        elif self._view_key == "artists":
             self._refresh_artists()
-        elif self.views.currentIndex() == 3:
-            self._refresh_recent_plays()
+
+    def _sort_tracks(self, column):
+        key = self._view_playlist or self._view_key
+        current = self._track_sorts.get(key)
+        order = Qt.DescendingOrder if current == (column, Qt.AscendingOrder) else Qt.AscendingOrder
+        self._track_sorts[key] = (column, order)
+        header = self.table.horizontalHeader()
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(column, order)
+        self.model.sort(column, order)
+
+    def _reset_track_order(self):
+        self._track_sorts.pop(self._view_playlist or self._view_key, None)
+        self.refresh_library()
 
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
@@ -1094,7 +1276,7 @@ class MainWindow(QMainWindow):
             self._start_scan(files)
 
     def _show_excluded_files(self):
-        dialog = QDialog(self)
+        dialog = QDialog(self.settings_dialog)
         dialog.setWindowTitle("Excluded Files")
         dialog.resize(scaled(650, self._zoom), scaled(380, self._zoom))
         layout = QVBoxLayout(dialog)
@@ -1126,6 +1308,7 @@ class MainWindow(QMainWindow):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         dialog.exec()
+        dialog.deleteLater()
 
     def _reset_library_prompts(self):
         self.settings.setValue("library/confirm_remove", True)
@@ -1207,9 +1390,11 @@ class MainWindow(QMainWindow):
         self.duration_label.setText(format_duration(track.duration))
         self.scrobbler.track_started(track)
         self.mpris.update_metadata(track.id, track, track.path)
-        index = self._queue_index()
-        if index is not None:
-            self.table.selectRow(index)
+        self.table.clearSelection()
+        for row, item in enumerate(self.model.tracks):
+            if item.path == track.path:
+                self.table.selectRow(row)
+                break
         return {"state": "started"}
 
     def play_path(self, path):
@@ -1643,9 +1828,11 @@ class MainWindow(QMainWindow):
         if self._current is None:
             return None
         for i, track in enumerate(self._queue):
-            if track.path == self._current.path:
+            if track is self._current:
                 return i
-        return None
+        return next(
+            (i for i, track in enumerate(self._queue) if track.path == self._current.path), None
+        )
 
     def play_pause(self, force_play=False):
         if self._current is None:
@@ -1662,11 +1849,13 @@ class MainWindow(QMainWindow):
             self.player.toggle_pause()
 
     def next_track(self, automatic=False):
-        if not self._queue or self._current is None:
+        if self._current is None:
             return
         if automatic and self._repeat == "One":
             self._set_repeat("None")
             self.play_track(self._current, record_history=False)
+            return
+        if not self._queue:
             return
         if self._playback_future:
             track = self._playback_future.pop()
@@ -1778,9 +1967,16 @@ class MainWindow(QMainWindow):
                 lambda checked, c=column: self.table.setColumnHidden(c, not checked)
             )
 
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Resize and watched is self.table.viewport():
+            self.empty_label.resize(event.size())
+        return super().eventFilter(watched, event)
+
     def _header_menu(self, pos):
         menu = QMenu(self)
         self._add_column_actions(menu)
+        menu.addSeparator()
+        menu.addAction("Restore Default Sort Order", self._reset_track_order)
         menu.exec(self.table.horizontalHeader().viewport().mapToGlobal(pos))
 
     # ------------------------------------------------------------------ dialogs
@@ -1848,17 +2044,63 @@ class MainWindow(QMainWindow):
         return menu
 
     def _show_in_file_manager(self, track):
-        folder = str(Path(track.path).parent)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        from gi.repository import Gio, GLib
+
+        uri = QUrl.fromLocalFile(track.path).toString(QUrl.FullyEncoded)
+
+        def reveal():
+            try:
+                manager = Gio.DBusProxy.new_for_bus_sync(
+                    Gio.BusType.SESSION,
+                    Gio.DBusProxyFlags.NONE,
+                    None,
+                    "org.freedesktop.FileManager1",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1",
+                    None,
+                )
+                manager.call_sync(
+                    "ShowItems",
+                    GLib.Variant("(ass)", ([uri], "")),
+                    Gio.DBusCallFlags.NONE,
+                    3000,
+                    None,
+                )
+            except GLib.Error:
+                self._bridge.reveal_failed.emit(track.path)
+
+        threading.Thread(target=reveal, daemon=True).start()
+
+    def _open_track_folder(self, path):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+        self.statusBar().showMessage("This file manager could not select the file.", 5000)
 
     def _copy_track_path(self, track):
         QGuiApplication.clipboard().setText(track.path)
         self.statusBar().showMessage("Track path copied.", 3000)
 
     def _add_to_playlist(self, playlist_id, track_ids):
-        self.library.add_to_playlist(playlist_id, track_ids)
+        playlist = next(
+            (item for item in self.library.playlists(user_only=True) if item["id"] == playlist_id),
+            None,
+        )
+        if playlist is None:
+            self._show_playlist_feedback("This playlist is no longer available.")
+            return
+        added = self.library.add_to_playlist(playlist_id, track_ids)
         self.refresh_playlists()
-        self.statusBar().showMessage("Added to playlist.", 4000)
+        duplicate = len(track_ids) - added
+        name = playlist["name"]
+        message = f"Added {added} to {name}." if added else f"Already in {name}."
+        if added and duplicate:
+            message += f" {duplicate} already in the playlist."
+        self._show_playlist_feedback(message)
+
+    def _show_playlist_feedback(self, message):
+        self.playlist_feedback.setTextFormat(Qt.PlainText)
+        self.playlist_feedback.setText(message)
+        self.playlist_feedback.show()
+        self._feedback_timer.start(4500)
 
     def _add_to_new_playlist(self, track):
         playlist_id = self.new_playlist()

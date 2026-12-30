@@ -135,6 +135,10 @@ QPushButton#transportToggle:checked {{
 QPushButton#transportToggle[repeatOnce="true"] {{
     border-color: {accent}; color: {accent};
 }}
+QLabel#playlistFeedback {{
+    background: {alt}; color: {text}; border: 1px solid {accent}; border-radius: 6px;
+    padding: 8px; font-weight: 700;
+}}
 QLabel#emptyState {{ color: {subtext}; font-size: 16px; }}
 QListWidget#albumGrid {{ background: {window}; border: none; }}
 QListWidget#albumGrid::item {{
@@ -142,16 +146,13 @@ QListWidget#albumGrid::item {{
 }}
 QListWidget#albumGrid::item:hover {{ background: {alt}; }}
 QListWidget#albumGrid::item:selected {{ background: {alt}; color: {accent}; }}
-QListWidget#artistList, QListWidget#recentList {{ background: {base}; border: 1px solid {border}; border-radius: 8px; }}
-QListWidget#artistList::item, QListWidget#recentList::item {{ padding: 10px; }}
-QListWidget#artistList::item:hover, QListWidget#recentList::item:hover {{ background: {alt}; }}
 QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
 QLabel#sideSection {{ color: {subtext}; font-weight: 700; padding: 4px 6px; }}
 QListWidget#playlistsList {{ background: transparent; border: none; }}
 QListWidget#playlistsList::item {{ padding: 6px 10px; border-radius: 6px; }}
 QListWidget#playlistsList::item:hover {{ background: {alt}; }}
 QListWidget#playlistsList::item:selected {{ background: {alt}; color: {accent}; }}
-QTableView {{
+QTableView, QTreeWidget {{
     background: {base}; alternate-background-color: {alt};
     border: 1px solid {border}; border-radius: 8px; gridline-color: transparent;
     selection-background-color: {accent}; selection-color: {accent_text};
