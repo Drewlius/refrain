@@ -23,8 +23,12 @@ def test_transport_controls_do_not_move_for_long_track_labels():
     window._toggle_favorite = lambda: None
     window._volume_changed = lambda value: None
     window.setLayout(MainWindow._build_player_bar(window))
+    window.resize(1100, 110)
+    window.track_totals.setText("6141 tracks · 20961:50")
     window.show()
     _app.processEvents()
+    assert window.track_totals.x() == window.title_label.x()
+    assert window.track_totals.y() > window.title_label.geometry().bottom()
     buttons = (
         window.quick_add_button,
         window.shuffle_button,
@@ -49,6 +53,8 @@ def test_transport_controls_do_not_move_for_long_track_labels():
     window.title_label.setText("An extremely long track title " * 30)
     window.artist_label.setText("An extremely long artist and album label " * 20)
     _app.processEvents()
+    assert window.track_totals.y() > window.artist_label.geometry().bottom()
+    assert window.track_totals.geometry().right() < window.quick_add_button.x()
 
     for button, position in positions.items():
         assert button.pos() == position

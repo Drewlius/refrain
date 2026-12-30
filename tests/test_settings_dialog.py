@@ -23,6 +23,9 @@ class FakeSettings:
     def setValue(self, key, value):
         self.values[key] = value
 
+    def sync(self):
+        pass
+
 
 def make_dialog(monkeypatch, engine="reverb"):
     settings = FakeSettings({"tts/engine": engine})

@@ -620,10 +620,15 @@ def test_favorites_heart_and_persistent_nav_entry(window):
 
     window.show_view("favorites")
     assert [item.id for item in window.model.tracks] == [track.id]
+    assert "Favorites" in window.playlist_feedback.text()
+    window._clear_playlist_feedback()
+    assert window.playlist_feedback.text() == ""
+    assert window.track_totals.text().startswith("1 tracks · ")
 
     window._toggle_favorite()
     assert not library.is_favorite(track.id)
     assert window.model.tracks == []
+    assert window.track_totals.text().startswith("0 tracks · ")
 
 
 def test_quick_add_menu_includes_existing_and_new_playlist(window, monkeypatch):

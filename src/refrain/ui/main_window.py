@@ -384,7 +384,6 @@ class MainWindow(QMainWindow):
         self._group_track_ids = None
         self._view_history = []
         self._view_future = []
-        self._status_default = ""
         self._navigating_history = False
         self._track_sorts = {}
         self._play_started = None  # (track, monotonic) for play-history tracking
@@ -1105,12 +1104,15 @@ class MainWindow(QMainWindow):
         self.title_label.setObjectName("nowPlayingTitle")
         self.artist_label = QLabel("")
         self.artist_label.setObjectName("nowPlayingArtist")
-        for label in (self.title_label, self.artist_label):
+        self.track_totals = QLabel()
+        self.track_totals.setObjectName("trackTotals")
+        self.track_totals.setWordWrap(True)
+        titles = QVBoxLayout()
+        titles.setSpacing(0)
+        for label in (self.title_label, self.artist_label, self.track_totals):
             label.setMinimumWidth(0)
             label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        titles = QVBoxLayout()
-        titles.addWidget(self.title_label)
-        titles.addWidget(self.artist_label)
+            titles.addWidget(label)
         now_top.addLayout(titles, 1)
         now_playing.addLayout(now_top)
         controls.addLayout(now_playing, 1)
@@ -1485,7 +1487,7 @@ class MainWindow(QMainWindow):
         header.setSortIndicatorShown(sort is not None)
         header.setSortIndicator(*(sort or (-1, Qt.AscendingOrder)))
         total = format_duration(sum(t.duration for t in tracks))
-        self._show_status(f"{len(tracks)} tracks · {total}")
+        self.track_totals.setText(f"{len(tracks)} tracks · {total}")
         self.import_button.setVisible(needs_import)
         empty_text = {
             "favorites": "No favorites yet. Play a track and use the heart button.",
@@ -2479,14 +2481,13 @@ class MainWindow(QMainWindow):
                 timer.start(timeout)
             else:
                 timer.stop()
-                self._status_default = message
 
     def _show_playlist_feedback(self, message):
         self._show_status(message, 4500)
 
     def _clear_playlist_feedback(self):
         label = self.playlist_feedback
-        label.setText(getattr(self, "_status_default", ""))
+        label.clear()
         label.setProperty("active", False)
         label.style().unpolish(label)
         label.style().polish(label)

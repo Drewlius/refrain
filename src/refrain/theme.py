@@ -203,7 +203,7 @@ QMenu::item {{ padding: 6px 24px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
 QStatusBar {{ background: {window}; color: {subtext}; }}
 QLabel#nowPlayingTitle {{ font-size: 15px; font-weight: 700; }}
-QLabel#nowPlayingArtist {{ color: {subtext}; }}
+QLabel#nowPlayingArtist, QLabel#trackTotals {{ color: {subtext}; }}
 QLabel#sectionTitle {{ font-size: 18px; font-weight: 700; padding: 4px; }}
 QToolTip {{ background: {alt}; color: {text}; border: 1px solid {border}; padding: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
