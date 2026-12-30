@@ -389,17 +389,13 @@ class Library:
         track_ids = list(track_ids)
         if not track_ids:
             return
-        placeholders = ",".join("?" for _ in track_ids)
         with self._lock, self._conn:
             if prevent_reimport:
-                rows = self._conn.execute(
-                    f"SELECT path FROM tracks WHERE id IN ({placeholders})", track_ids
-                ).fetchall()
                 self._conn.executemany(
-                    "INSERT OR IGNORE INTO excluded_paths(path) VALUES (?)",
-                    [(row["path"],) for row in rows],
+                    "INSERT OR IGNORE INTO excluded_paths(path) SELECT path FROM tracks WHERE id = ?",
+                    ((track_id,) for track_id in track_ids),
                 )
-            self._conn.execute(f"DELETE FROM tracks WHERE id IN ({placeholders})", track_ids)
+            self._conn.executemany("DELETE FROM tracks WHERE id = ?", ((i,) for i in track_ids))
 
     def excluded_paths(self):
         with self._lock:
@@ -510,15 +506,19 @@ class Library:
 
     # ------------------------------------------------------------------ play history
 
-    def record_play(self, track_id, played_at=None):
-        """Record one qualified listen of a track."""
+    def record_play(self, track_id, played_at=None, *, path=None):
+        """Record a qualified listen if the track is still in the library."""
         import time
 
         with self._lock, self._conn:
-            self._conn.execute(
-                "INSERT INTO plays(track_id, played_at) VALUES (?, ?)",
-                (track_id, int(played_at or time.time())),
+            cursor = self._conn.execute(
+                """
+                INSERT INTO plays(track_id, played_at)
+                SELECT id, ? FROM tracks WHERE id = ? AND (? IS NULL OR path = ?)
+                """,
+                (int(played_at or time.time()), track_id, path, path),
             )
+            return bool(cursor.rowcount)
 
     def play_counts(self):
         """Map track_id -> (play_count, last_played_at)."""

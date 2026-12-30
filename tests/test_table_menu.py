@@ -22,6 +22,9 @@ def make_window(tracks=None):
     window.table.setModel(window.model)
     window._view_playlist = None
     window._add_column_actions = lambda menu: MainWindow._add_column_actions(window, menu)
+    window._add_playlist_actions = lambda menu, track_ids: MainWindow._add_playlist_actions(
+        window, menu, track_ids
+    )
     return window
 
 

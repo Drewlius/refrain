@@ -8,7 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLabel
 
 from refrain import control, mcp_server
 from refrain.library import Library
@@ -311,3 +312,106 @@ def test_mcp_playlist_plays_without_being_shown(window):
     }
     assert window.views.currentWidget() is window.artists_list
     assert player.played == [track.path]
+
+
+@pytest.mark.parametrize("view_name", ["tracks", "albums", "artwork", "artists"])
+def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name):
+    window, library, _player = window
+    for number in range(1, 4):
+        library._upsert(
+            f"/music/Track {number}.mp3",
+            Tags(title=f"Track {number}", album=f"Set {number}", artist=f"Band {number}"),
+            1.0,
+            100,
+        )
+    playlist_id = library.create_playlist("Selection")
+    window.show()
+    window.show_view("albums" if view_name == "artwork" else view_name)
+    if view_name == "artwork":
+        window.album_mode.click()
+    views = {
+        "tracks": window.table,
+        "albums": window.albums_list,
+        "artwork": window.albums_grid,
+        "artists": window.artists_list,
+    }
+    view = views[view_name]
+    _app.processEvents()
+
+    def click(row, modifier=Qt.NoModifier, button=Qt.LeftButton):
+        pos = view.visualRect(view.model().index(row, 0)).center()
+        QTest.mouseClick(view.viewport(), button, modifier, pos)
+        return pos
+
+    click(0)
+    click(2, Qt.ControlModifier)
+    assert {row.row() for row in view.selectionModel().selectedRows()} == {0, 2}
+    click(0)
+    click(2, Qt.ShiftModifier)
+    window.refresh_library(preserve_selection=True)
+    _app.processEvents()
+    pos = click(2, button=Qt.RightButton)
+    assert {row.row() for row in view.selectionModel().selectedRows()} == {0, 1, 2}
+
+    if view_name == "tracks":
+        expected = [track.id for track in window.model.tracks[:3]]
+        menu = window._build_table_menu(pos)
+    else:
+        groups = (
+            ("Artist", "Band 1", "Band 2")
+            if view_name == "artists"
+            else ("Album", "Set 1", "Set 2")
+        )
+        expected = [
+            track.id
+            for track in library.tracks()
+            if (track.artist if view_name == "artists" else track.album) in groups
+        ]
+        menu = window._build_group_menu(view, pos)
+    library.add_to_playlist(playlist_id, expected[:1])
+    add = next(action.menu() for action in menu.actions() if action.text() == "Add to Playlist")
+    next(action for action in add.actions() if action.text() == "Selection").trigger()
+    assert {track.id for track in library.playlist_tracks(playlist_id)} == set(expected)
+    assert f"Added {len(expected) - 1}" in window.playlist_feedback.text()
+    assert "1 already" in window.playlist_feedback.text()
+    if view_name != "tracks":
+        window.settings.setValue("library/confirm_remove", False)
+        remove = next(action for action in menu.actions() if "from Library" in action.text())
+        remove.trigger()
+        assert {track.id for track in library.tracks()}.isdisjoint(expected)
+
+
+def test_remove_selected_tracks_uses_one_confirmation_and_keeps_files(window, tmp_path):
+    window, library, _player = window
+    paths = [tmp_path / f"Batch {number}.mp3" for number in range(3)]
+    for path in paths:
+        path.write_bytes(b"test fixture")
+        library._upsert(str(path), Tags(title=path.stem), 1.0, 100)
+    window.show()
+    window.search.setText("Batch")
+    _app.processEvents()
+    table = window.table
+    position = [table.visualRect(window.model.index(row, 0)).center() for row in range(3)]
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.NoModifier, position[0])
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, Qt.ControlModifier, position[2])
+    menu = window._build_table_menu(position[2])
+    remove = next(action for action in menu.actions() if action.text() == "Remove from Library…")
+    confirmed = []
+
+    def choose(button_role):
+        dialog = _app.activeModalWidget()
+        confirmed.append(dialog.findChild(QLabel).text())
+        prevent, _dont_ask = dialog.findChildren(QCheckBox)
+        prevent.setChecked(True)
+        dialog.findChild(QDialogButtonBox).button(button_role).click()
+
+    QTimer.singleShot(0, lambda: choose(QDialogButtonBox.No))
+    remove.trigger()
+    assert len(window.model.tracks) == 3
+
+    QTimer.singleShot(0, lambda: choose(QDialogButtonBox.Yes))
+    remove.trigger()
+    assert confirmed == ["Remove 2 tracks from the library?"] * 2
+    assert [track.path for track in window.model.tracks] == [str(paths[1])]
+    assert library.excluded_paths() == [str(paths[0]), str(paths[2])]
+    assert all(path.is_file() for path in paths)

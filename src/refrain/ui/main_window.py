@@ -4,6 +4,7 @@ import logging
 import multiprocessing
 import random
 import re
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -13,6 +14,8 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QEasingCurve,
     QEvent,
+    QItemSelection,
+    QItemSelectionModel,
     QModelIndex,
     QObject,
     QParallelAnimationGroup,
@@ -100,6 +103,19 @@ def configure_header(header):
     header.setFirstSectionMovable(True)
     header.setSectionResizeMode(QHeaderView.Interactive)
     header.setStretchLastSection(False)
+
+
+def context_rows(view, pos):
+    index = view.indexAt(pos)
+    if not index.isValid():
+        return []
+    selection = view.selectionModel()
+    if selection.isSelected(index):
+        return sorted(selection.selectedRows(), key=lambda row: row.row())
+    return [index.siblingAtColumn(0)]
+
+
+GROUP_TRACK_IDS = Qt.UserRole + 1
 
 
 class LibraryGroupItem(QTreeWidgetItem):
@@ -444,7 +460,7 @@ class MainWindow(QMainWindow):
         self.table = TrackTableView()
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
@@ -477,6 +493,7 @@ class MainWindow(QMainWindow):
         self.albums_grid.setGridSize(QSize(186, 216))
         self.albums_grid.setResizeMode(QListWidget.Adjust)
         self.albums_grid.setMovement(QListWidget.Static)
+        self.albums_grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.albums_grid.setWordWrap(True)
         self.albums_grid.setSpacing(6)
         self.albums_grid.itemActivated.connect(self._album_activated)
@@ -485,6 +502,11 @@ class MainWindow(QMainWindow):
         self.albums_list.itemActivated.connect(self._album_activated)
         self.artists_list = self._group_list(("Artist", "Tracks"))
         self.artists_list.itemActivated.connect(self._artist_activated)
+        for view in (self.albums_grid, self.albums_list, self.artists_list):
+            view.setContextMenuPolicy(Qt.CustomContextMenu)
+            view.customContextMenuRequested.connect(
+                lambda pos, view=view: self._group_menu(view, pos)
+            )
 
         albums_page = QWidget()
         albums_layout = QVBoxLayout(albums_page)
@@ -514,6 +536,8 @@ class MainWindow(QMainWindow):
         view = QTreeWidget()
         view.setRootIsDecorated(False)
         view.setAlternatingRowColors(True)
+        view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        view.setSelectionMode(QAbstractItemView.ExtendedSelection)
         view.setHeaderLabels(columns)
         configure_header(view.header())
         widths = (265, 190, 85) if len(columns) == 3 else (265, 85)
@@ -823,16 +847,19 @@ class MainWindow(QMainWindow):
             artist_name = artist or "Unknown Artist"
             query = f"{tag_query('album', album, exact=True)} {tag_query('albumcredit', artist, exact=True)}"
             icon = fallback_icon(name, size)
+            track_ids = [track.id for track in tracks]
             if grid:
                 item = QListWidgetItem(f"{name}\\n{artist_name}")
                 item.setIcon(icon)
                 item.setData(Qt.UserRole, query)
+                item.setData(GROUP_TRACK_IDS, track_ids)
                 item.setTextAlignment(Qt.AlignHCenter)
                 view.addItem(item)
             else:
                 item = LibraryGroupItem([name, artist_name])
                 item.setIcon(0, icon)
                 item.setData(0, Qt.UserRole, query)
+                item.setData(0, GROUP_TRACK_IDS, track_ids)
                 item.setData(2, Qt.DisplayRole, len(tracks))
                 view.addTopLevelItem(item)
             self._album_cover_items.setdefault(track.path, []).append(item)
@@ -856,14 +883,15 @@ class MainWindow(QMainWindow):
 
     def _refresh_artists(self):
         self.artists_list.clear()
-        counts = {}
+        artists = {}
         for track in self.model.tracks:
-            counts[track.artist] = counts.get(track.artist, 0) + 1
+            artists.setdefault(track.artist, []).append(track.id)
         self.artists_list.setSortingEnabled(False)
-        for artist, count in counts.items():
+        for artist, track_ids in artists.items():
             item = LibraryGroupItem([artist or "Unknown Artist"])
-            item.setData(1, Qt.DisplayRole, count)
+            item.setData(1, Qt.DisplayRole, len(track_ids))
             item.setData(0, Qt.UserRole, tag_query("artist", artist, exact=True))
+            item.setData(0, GROUP_TRACK_IDS, track_ids)
             self.artists_list.addTopLevelItem(item)
         self.artists_list.setSortingEnabled(True)
 
@@ -1180,9 +1208,12 @@ class MainWindow(QMainWindow):
         if not current:
             return
         track, started = current
-        if track.id and qualifies_for_scrobble(time.monotonic() - started, track.duration or 0):
-            self.library.record_play(track.id)
-            self.refresh_library()
+        if (
+            track.id
+            and qualifies_for_scrobble(time.monotonic() - started, track.duration or 0)
+            and self.library.record_play(track.id, path=track.path)
+        ):
+            self.refresh_library(preserve_selection=True)
 
     # ------------------------------------------------------------------ library
 
@@ -1222,7 +1253,15 @@ class MainWindow(QMainWindow):
             self.search.setText(query)
         dialog.deleteLater()
 
-    def refresh_library(self):
+    def refresh_library(self, *, preserve_selection=False):
+        if preserve_selection:
+            view = self.views.currentWidget()
+            if self._view_key == "albums":
+                view = self.album_views.currentWidget()
+            selected = view.selectionModel().selectedRows()
+            selection_keys = (
+                {row.data(Qt.UserRole) for row in selected} if len(selected) > 1 else set()
+            )
         if self._view_playlist is not None:
             tracks = self.library.playlist_tracks(self._view_playlist)
         elif self._view_key == "recent":
@@ -1256,6 +1295,16 @@ class MainWindow(QMainWindow):
             self._refresh_albums()
         elif self._view_key == "artists":
             self._refresh_artists()
+        if preserve_selection and selection_keys:
+            selection = QItemSelection()
+            model = view.model()
+            for row in range(model.rowCount()):
+                index = model.index(row, 0)
+                if index.data(Qt.UserRole) in selection_keys:
+                    selection.select(index, index)
+            view.selectionModel().select(
+                selection, QItemSelectionModel.Select | QItemSelectionModel.Rows
+            )
 
     def _sort_tracks(self, column):
         key = self._view_playlist or self._view_key
@@ -1399,11 +1448,12 @@ class MainWindow(QMainWindow):
         self.duration_label.setText(format_duration(track.duration))
         self.scrobbler.track_started(track)
         self.mpris.update_metadata(track.id, track, track.path)
-        self.table.clearSelection()
-        for row, item in enumerate(self.model.tracks):
-            if item.path == track.path:
-                self.table.selectRow(row)
-                break
+        if len(self.table.selectionModel().selectedRows()) <= 1:
+            self.table.clearSelection()
+            for row, item in enumerate(self.model.tracks):
+                if item.path == track.path:
+                    self.table.selectRow(row)
+                    break
         return {"state": "started"}
 
     def play_path(self, path):
@@ -2017,12 +2067,35 @@ class MainWindow(QMainWindow):
     def _table_menu(self, pos):
         menu = self._build_table_menu(pos)
         menu.exec(self.table.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _group_menu(self, view, pos):
+        menu = self._build_group_menu(view, pos)
+        if menu.actions():
+            menu.exec(view.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+
+    def _build_group_menu(self, view, pos):
+        track_ids = [
+            track_id for row in context_rows(view, pos) for track_id in row.data(GROUP_TRACK_IDS)
+        ]
+        menu = QMenu(self)
+        if track_ids:
+            self._add_playlist_actions(menu, track_ids)
+            menu.addSeparator()
+            count = len(track_ids)
+            noun = "Track" if count == 1 else "Tracks"
+            menu.addAction(
+                f"Remove {count} {noun} from Library…",
+                lambda: self._remove_from_library(track_ids),
+            )
+        return menu
 
     def _build_table_menu(self, pos):
-        index = self.table.indexAt(pos)
-        track = self.model.track_at(index.row()) if index.isValid() else None
+        tracks = [self.model.track_at(row.row()) for row in context_rows(self.table, pos)]
         menu = QMenu(self)
-        if track is not None:
+        if len(tracks) == 1:
+            track = tracks[0]
             menu.addAction("Play", lambda: self.play_track(track, queue=self.model.tracks))
             menu.addAction("Edit Tags…", lambda: self.edit_tags(track))
             menu.addAction(
@@ -2030,27 +2103,31 @@ class MainWindow(QMainWindow):
                 lambda: self._show_in_file_manager(track),
             )
             menu.addAction("Copy Path", lambda: self._copy_track_path(track))
-            add_menu = menu.addMenu("Add to Playlist")
-            for playlist in self.library.playlists(user_only=True):
-                add_menu.addAction(
-                    playlist["name"],
-                    lambda checked=False, pid=playlist["id"]: self._add_to_playlist(
-                        pid, [track.id]
-                    ),
-                )
-            add_menu.addSeparator()
-            add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track))
-            if self._view_playlist is not None:
+        if tracks:
+            track_ids = list(dict.fromkeys(track.id for track in tracks))
+            self._add_playlist_actions(menu, track_ids)
+            playlist_id = self._view_playlist
+            if playlist_id is not None:
                 menu.addAction(
                     "Remove from This Playlist",
-                    lambda: self._remove_from_playlist(self._view_playlist, [track.id]),
+                    lambda: self._remove_from_playlist(playlist_id, track_ids),
                 )
             menu.addSeparator()
-            menu.addAction("Remove from Library…", lambda: self._remove_from_library(track))
+            menu.addAction("Remove from Library…", lambda: self._remove_from_library(track_ids))
             menu.addSeparator()
         columns_menu = menu.addMenu("Columns")
         self._add_column_actions(columns_menu)
         return menu
+
+    def _add_playlist_actions(self, menu, track_ids):
+        add_menu = menu.addMenu("Add to Playlist")
+        for playlist in self.library.playlists(user_only=True):
+            add_menu.addAction(
+                playlist["name"],
+                lambda checked=False, pid=playlist["id"]: self._add_to_playlist(pid, track_ids),
+            )
+        add_menu.addSeparator()
+        add_menu.addAction("New Playlist…", lambda: self._add_to_new_playlist(track_ids))
 
     def _show_in_file_manager(self, track):
         from gi.repository import Gio, GLib
@@ -2096,7 +2173,14 @@ class MainWindow(QMainWindow):
         if playlist is None:
             self._show_playlist_feedback("This playlist is no longer available.")
             return
-        added = self.library.add_to_playlist(playlist_id, track_ids)
+        try:
+            added = self.library.add_to_playlist(playlist_id, track_ids)
+        except sqlite3.Error:
+            log.exception("Could not add tracks to playlist %s", playlist_id)
+            self._show_playlist_feedback(
+                f"Could not add the selected tracks to {playlist['name']}."
+            )
+            return
         self.refresh_playlists()
         duplicate = len(track_ids) - added
         name = playlist["name"]
@@ -2111,57 +2195,70 @@ class MainWindow(QMainWindow):
         self.playlist_feedback.show()
         self._feedback_timer.start(4500)
 
-    def _add_to_new_playlist(self, track):
+    def _add_to_new_playlist(self, track_ids):
         playlist_id = self.new_playlist()
         if playlist_id is not None:
-            self._add_to_playlist(playlist_id, [track.id])
+            self._add_to_playlist(playlist_id, track_ids)
 
     def _remove_from_playlist(self, playlist_id, track_ids):
         self.library.remove_from_playlist(playlist_id, track_ids)
         self.refresh_playlists()
         self.refresh_library()
 
-    def _remove_from_library(self, track):
-        prevent_reimport = self._confirm_track_removal(track)
+    def _remove_from_library(self, track_ids):
+        prevent_reimport = self._confirm_track_removal(track_ids)
         if prevent_reimport is None:
             return
-        self.library.remove_tracks([track.id], prevent_reimport=prevent_reimport)
-        if self._current is not None and self._current.id == track.id:
+        self.library.remove_tracks(track_ids, prevent_reimport=prevent_reimport)
+        if self._current is not None and self._current.id in track_ids:
             self._play_started = None
         self.refresh_playlists()
         self.refresh_library()
-        self.statusBar().showMessage("Removed from library. The audio file was not deleted.", 5000)
+        count = len(track_ids)
+        noun = "track" if count == 1 else "tracks"
+        self.statusBar().showMessage(
+            f"Removed {count} {noun} from the library. Audio files were kept.", 5000
+        )
 
-    def _confirm_track_removal(self, track):
+    def _confirm_track_removal(self, track_ids):
         """Return the exclusion choice, or None when the user cancels."""
         if not self.settings.value("library/confirm_remove", True, type=bool):
             return self.settings.value("library/prevent_reimport", False, type=bool)
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("Remove Track From Library")
+        dialog.setWindowTitle("Remove from Library")
         layout = QVBoxLayout(dialog)
-        name = track.title or Path(track.path).stem
-        label = QLabel(f"Are you sure you want to remove {name} from the library?")
+        count = len(track_ids)
+        track = self.library.get(track_ids[0]) if count == 1 else None
+        name = (track.title or Path(track.path).stem) if track else f"{count} tracks"
+        label = QLabel(f"Remove {name} from the library?")
+        label.setTextFormat(Qt.PlainText)
         label.setWordWrap(True)
         layout.addWidget(label)
 
-        prevent = QCheckBox("Prevent importing this track again during rescans.")
+        target = "this track" if count == 1 else "these tracks"
+        prevent = QCheckBox(f"Prevent importing {target} again during rescans.")
         prevent.setChecked(self.settings.value("library/prevent_reimport", False, type=bool))
         layout.addWidget(prevent)
         dont_ask = QCheckBox("Don't ask me again.")
         layout.addWidget(dont_ask)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
+        buttons.button(QDialogButtonBox.No).setDefault(True)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-        if dialog.exec() != QDialog.Accepted:
+        accepted = dialog.exec() == QDialog.Accepted
+        exclude = prevent.isChecked()
+        skip_confirmation = dont_ask.isChecked()
+        dialog.deleteLater()
+        if not accepted:
             return None
 
-        self.settings.setValue("library/prevent_reimport", prevent.isChecked())
-        if dont_ask.isChecked():
+        self.settings.setValue("library/prevent_reimport", exclude)
+        if skip_confirmation:
             self.settings.setValue("library/confirm_remove", False)
-        return prevent.isChecked()
+        return exclude
 
     def edit_tags(self, track):
         dialog = TagEditorDialog(track, self)
