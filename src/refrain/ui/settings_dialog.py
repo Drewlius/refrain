@@ -102,6 +102,20 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.resize(scaled(610, self._original_zoom), scaled(530, self._original_zoom))
+        self._fit_dj_tab()
+
+    def _fit_dj_tab(self):
+        scroll = self.tabs.widget(0)
+        page = scroll.widget() if scroll is not None else None
+        if page is None:
+            return
+        page_height = page.sizeHint().height()
+        chrome = scaled(120, self._original_zoom)
+        available = self.screen().availableGeometry().height() if self.screen() else 0
+        height = page_height + chrome
+        if available:
+            height = min(height, int(available * 0.92))
+        self.resize(max(self.width(), scaled(610, self._original_zoom)), max(self.height(), height))
 
     def _add_tab(self, title, layout):
         page = QWidget()

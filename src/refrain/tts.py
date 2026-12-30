@@ -435,7 +435,14 @@ def synthesize_announcement(text, engine=None, status=None):
     if used != "reverb":
         _apply_pitch(wav, pitch_semitones())
     _normalize_wav(wav)
+    # Players take a moment to open the audio device, and synthesized speech
+    # starts at the first sample. Pad the head so startup eats silence.
     audio, rate = sf.read(wav)
+    import numpy as np
+
+    silence = np.zeros((int(rate * 0.4), *audio.shape[1:]), dtype=audio.dtype)
+    audio = np.concatenate([silence, audio])
+    sf.write(wav, audio, rate)
     return used, wav, len(audio) / rate
 
 
