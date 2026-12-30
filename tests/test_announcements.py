@@ -95,6 +95,9 @@ class DummyWindow:
     def _begin_announcement(self, items, already_ducked=False):
         self.begun.append(items)
 
+    def _show_status(self, message, timeout=0):
+        self.messages.append(message)
+
     def statusBar(self):
         return SimpleNamespace(showMessage=self.messages.append)
 

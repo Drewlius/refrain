@@ -379,6 +379,11 @@ class MainWindow(QMainWindow):
         self._really_quit = False
         self._view_playlist = None  # playlist id when viewing a playlist
         self._view_key = "tracks"
+        self._group_track_ids = None
+        self._view_history = []
+        self._view_future = []
+        self._status_default = ""
+        self._navigating_history = False
         self._track_sorts = {}
         self._play_started = None  # (track, monotonic) for play-history tracking
         self._pending_announcements = {}
@@ -412,6 +417,7 @@ class MainWindow(QMainWindow):
         self.resize(1100, 700)
         self._zoom = 100
         self._build_ui()
+        self.app.installEventFilter(self)
         self._build_menu()
         self._build_tray()
         self._wire_events()
@@ -434,7 +440,7 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("sideBar")
         self.side_layout = side = QVBoxLayout(sidebar)
-        side.setContentsMargins(14, 18, 14, 14)
+        side.setContentsMargins(14, 18, 14, 4)
         side.setSpacing(4)
 
         logo = QLabel("♪  Refrain")
@@ -499,15 +505,15 @@ class MainWindow(QMainWindow):
         self.side_footer = footer = QFrame()
         footer.setObjectName("sideFooter")
         footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(6, 6, 6, 6)
+        footer_layout.setContentsMargins(6, 4, 6, 2)
         footer_layout.setSpacing(14)
         footer_layout.addStretch(1)
         self.side_action_buttons = {}
         for kind, tooltip, slot in [
+            ("settings", "Settings", self.show_settings),
+            ("equalizer", "Equalizer", self.show_equalizer),
             ("folder", "Add Folder…", self.add_folder),
             ("rescan", "Rescan Library", self.rescan),
-            ("equalizer", "Equalizer", self.show_equalizer),
-            ("settings", "Settings", self.show_settings),
         ]:
             button = QPushButton()
             button.setObjectName("sideIconButton")
@@ -550,7 +556,6 @@ class MainWindow(QMainWindow):
         self.playlist_feedback.setObjectName("playlistFeedback")
         self.playlist_feedback.setAlignment(Qt.AlignCenter)
         self.playlist_feedback.setWordWrap(True)
-        content.addWidget(self.playlist_feedback)
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._clear_playlist_feedback)
@@ -619,7 +624,7 @@ class MainWindow(QMainWindow):
         content.addLayout(self.player_layout)
         root.addLayout(content, 1)
         self.setCentralWidget(central)
-        self.statusBar().showMessage("Add a folder to get started.")
+        self.statusBar().hide()
 
     def _build_artists_list(self):
         view = QTreeWidget()
@@ -713,7 +718,7 @@ class MainWindow(QMainWindow):
             return scaled(pixels, value)
 
         self.sidebar_scroll.setFixedWidth(scale(220))
-        self.side_layout.setContentsMargins(scale(14), scale(18), scale(14), scale(14))
+        self.side_layout.setContentsMargins(scale(14), scale(18), scale(14), scale(4))
         self.side_layout.setSpacing(scale(4))
         self.logo_spacing.changeSize(0, scale(18))
         self.playlist_spacing.changeSize(0, scale(16))
@@ -760,7 +765,22 @@ class MainWindow(QMainWindow):
                     )
                 )
 
-    def show_view(self, key):
+    def _view_state(self):
+        group = None
+        if self._group_track_ids is not None:
+            group = tuple(sorted(self._group_track_ids))
+        return (self._view_key, self._view_playlist, group, self.search.text())
+
+    def _record_view_state(self):
+        if self._navigating_history:
+            return
+        state = self._view_state()
+        if self._view_history and self._view_history[-1] == state:
+            return
+        self._view_history.append(state)
+        self._view_future.clear()
+
+    def _apply_view(self, key):
         self._cancel_cover_animation()
         self._nav_buttons[key].setChecked(True)
         self._view_playlist = None
@@ -768,6 +788,47 @@ class MainWindow(QMainWindow):
         self.playlists_list.clearSelection()
         self.views.setCurrentIndex({"albums": 1, "artists": 2}.get(key, 0))
         self.refresh_library()
+
+    def show_view(self, key):
+        if key != self._view_key or self._view_playlist is not None or self._group_track_ids:
+            self._record_view_state()
+        self._group_track_ids = None
+        self._apply_view(key)
+
+    def _apply_playlist(self, playlist_id):
+        self._view_playlist = playlist_id
+        self._view_key = "playlist"
+        self.views.setCurrentIndex(0)
+        for button in self._nav_buttons.values():
+            button.setChecked(False)
+        self.refresh_library()
+
+    def _restore_view_state(self, state):
+        key, playlist_id, group, search = state
+        self._navigating_history = True
+        try:
+            self._group_track_ids = set(group) if group is not None else None
+            self.search.blockSignals(True)
+            self.search.setText(search)
+            self.search.blockSignals(False)
+            if playlist_id is not None:
+                self._apply_playlist(playlist_id)
+            else:
+                self._apply_view(key)
+        finally:
+            self._navigating_history = False
+
+    def go_back(self):
+        if not self._view_history:
+            return
+        self._view_future.append(self._view_state())
+        self._restore_view_state(self._view_history.pop())
+
+    def go_forward(self):
+        if not self._view_future:
+            return
+        self._view_history.append(self._view_state())
+        self._restore_view_state(self._view_future.pop())
 
     # ------------------------------------------------------------------ playlists
 
@@ -800,12 +861,10 @@ class MainWindow(QMainWindow):
         return playlist_id
 
     def show_playlist(self, playlist_id):
-        self._view_playlist = playlist_id
-        self._view_key = "playlist"
-        self.views.setCurrentIndex(0)
-        for button in self._nav_buttons.values():
-            button.setChecked(False)
-        self.refresh_library()
+        if playlist_id != self._view_playlist:
+            self._record_view_state()
+        self._group_track_ids = None
+        self._apply_playlist(playlist_id)
 
     def _playlist_menu(self, pos):
         item = self.playlists_list.itemAt(pos)
@@ -973,16 +1032,15 @@ class MainWindow(QMainWindow):
         self.artists_list.setSortingEnabled(True)
 
     def _album_activated(self, item):
-        self._filter_to_tracks(item.data(Qt.UserRole))
+        self._filter_to_tracks(item.data(GROUP_TRACK_IDS))
 
     def _artist_activated(self, item):
-        self._filter_to_tracks(item.data(0, Qt.UserRole))
+        self._filter_to_tracks(item.data(0, GROUP_TRACK_IDS))
 
-    def _filter_to_tracks(self, query):
-        self.search.blockSignals(True)
-        self.search.setText(query)
-        self.search.blockSignals(False)
-        self.show_view("tracks")
+    def _filter_to_tracks(self, track_ids):
+        self._record_view_state()
+        self._group_track_ids = set(track_ids or [])
+        self._apply_view("tracks")
 
     def _build_player_bar(self):
         bar = QVBoxLayout()
@@ -1001,13 +1059,16 @@ class MainWindow(QMainWindow):
         bar.addLayout(seek_row)
 
         controls = QHBoxLayout()
+        now_playing = QVBoxLayout()
+        now_playing.setSpacing(2)
+        now_top = QHBoxLayout()
         self.cover_label = QLabel()
         self.cover_label.setFixedSize(56, 56)
         self.cover_label.setObjectName("nowPlayingCover")
         self.cover_label.setScaledContents(True)
-        controls.addWidget(self.cover_label)
-        controls.addSpacing(6)
-        self.cover_spacing = controls.itemAt(controls.count() - 1)
+        now_top.addWidget(self.cover_label)
+        now_top.addSpacing(6)
+        self.cover_spacing = now_top.itemAt(now_top.count() - 1)
 
         self.title_label = QLabel("Nothing playing")
         self.title_label.setObjectName("nowPlayingTitle")
@@ -1019,7 +1080,19 @@ class MainWindow(QMainWindow):
         titles = QVBoxLayout()
         titles.addWidget(self.title_label)
         titles.addWidget(self.artist_label)
-        controls.addLayout(titles, 1)
+        now_top.addLayout(titles, 1)
+        now_playing.addLayout(now_top)
+
+        feedback = getattr(self, "playlist_feedback", None)
+        if feedback is None:
+            feedback = self.playlist_feedback = QLabel()
+            feedback.setObjectName("playlistFeedback")
+            feedback.setWordWrap(True)
+        feedback.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        feedback.setMinimumWidth(0)
+        feedback.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        now_playing.addWidget(feedback)
+        controls.addLayout(now_playing, 1)
 
         style = self.style()
         transport = QVBoxLayout()
@@ -1077,14 +1150,6 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_refresh_transport_icons"):
             self._refresh_transport_icons()
         transport.addLayout(transport_row)
-
-        feedback = getattr(self, "playlist_feedback", None)
-        if feedback is None:
-            feedback = self.playlist_feedback = QLabel()
-            feedback.setObjectName("playlistFeedback")
-            feedback.setWordWrap(True)
-        feedback.setAlignment(Qt.AlignCenter)
-        transport.addWidget(feedback)
         controls.addLayout(transport)
         controls.addStretch(1)
 
@@ -1165,7 +1230,7 @@ class MainWindow(QMainWindow):
         elif name == "state":
             self._on_state_changed(str(value))
         elif name == "error":
-            self.statusBar().showMessage(f"Playback error: {value}", 8000)
+            self._show_status(f"Playback error: {value}", 8000)
         elif name == "status":
             self._show_playlist_feedback(str(value))
 
@@ -1378,8 +1443,10 @@ class MainWindow(QMainWindow):
             tracks = self.library.least_played_tracks(100)
         else:
             tracks = self.library.tracks()
+        if self._group_track_ids is not None:
+            tracks = [track for track in tracks if track.id in self._group_track_ids]
         search = self.search.text().strip()
-        needs_import = not tracks and self._view_key == "tracks"
+        needs_import = not tracks and self._view_key == "tracks" and self._group_track_ids is None
         if search:
             tracks = list(filter(track_filter(search), tracks))
         sort = self._track_sorts.get(self._view_playlist or self._view_key)
@@ -1388,7 +1455,7 @@ class MainWindow(QMainWindow):
         header.setSortIndicatorShown(sort is not None)
         header.setSortIndicator(*(sort or (-1, Qt.AscendingOrder)))
         total = format_duration(sum(t.duration for t in tracks))
-        self.statusBar().showMessage(f"{len(tracks)} tracks · {total}")
+        self._show_status(f"{len(tracks)} tracks · {total}")
         self.import_button.setVisible(needs_import)
         empty_text = {
             "favorites": "No favorites yet. Play a track and use the heart button.",
@@ -1489,7 +1556,7 @@ class MainWindow(QMainWindow):
 
     def _start_scan(self, roots):
         if self._scan_worker and self._scan_worker.isRunning():
-            self.statusBar().showMessage("A scan is already running.", 5000)
+            self._show_status("A scan is already running.", 5000)
             return
         self._scan_worker = ScanWorker(self.library, roots, self)
         self._scan_worker.progressed.connect(self._scan_progress)
@@ -1500,11 +1567,11 @@ class MainWindow(QMainWindow):
         message = f"Scanning {done}/{total}"
         if path:
             message += f": {Path(path).name}"
-        self.statusBar().showMessage(message)
+        self._show_status(message)
 
     def _scan_finished(self, added, updated):
         self.refresh_library()
-        self.statusBar().showMessage(f"Scan complete: {added} added, {updated} updated.", 8000)
+        self._show_status(f"Scan complete: {added} added, {updated} updated.", 8000)
 
     # ------------------------------------------------------------------ playback
 
@@ -1617,7 +1684,7 @@ class MainWindow(QMainWindow):
         if self.mpris.playback_status == "Stopped":
             self.mpris.clear_metadata()
         if pending:
-            self.statusBar().showMessage("Preparing DJ announcement before playback…")
+            self._show_status("Preparing DJ announcement before playback…")
             return True
         if prepared:
             self._prepared_transition = None
@@ -2193,6 +2260,12 @@ class MainWindow(QMainWindow):
         self.albums_grid.setGridSize(QSize(available // columns, scaled(216, self._zoom)))
 
     def eventFilter(self, watched, event):
+        if event.type() == QEvent.MouseButtonPress and event.button() == Qt.BackButton:
+            self.go_back()
+            return True
+        if event.type() == QEvent.MouseButtonPress and event.button() == Qt.ForwardButton:
+            self.go_forward()
+            return True
         if event.type() == QEvent.Resize and watched is self.table.viewport():
             self.empty_label.resize(event.size())
         if event.type() == QEvent.Resize and watched is self.albums_grid.viewport():
@@ -2330,11 +2403,11 @@ class MainWindow(QMainWindow):
 
     def _open_track_folder(self, path):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
-        self.statusBar().showMessage("This file manager could not select the file.", 5000)
+        self._show_status("This file manager could not select the file.", 5000)
 
     def _copy_track_path(self, track):
         QGuiApplication.clipboard().setText(track.path)
-        self.statusBar().showMessage("Track path copied.", 3000)
+        self._show_status("Track path copied.", 3000)
 
     def _add_to_playlist(self, playlist_id, track_ids):
         playlist = next(
@@ -2360,20 +2433,33 @@ class MainWindow(QMainWindow):
             message += f" {duplicate} already in the playlist."
         self._show_playlist_feedback(message)
 
+    def _show_status(self, message, timeout=0):
+        label = getattr(self, "playlist_feedback", None)
+        if label is None:
+            return
+        label.setTextFormat(Qt.PlainText)
+        label.setText(message)
+        label.setProperty("active", bool(timeout))
+        label.style().unpolish(label)
+        label.style().polish(label)
+        label.show()
+        timer = getattr(self, "_feedback_timer", None)
+        if timer is not None:
+            if timeout:
+                timer.start(timeout)
+            else:
+                timer.stop()
+                self._status_default = message
+
     def _show_playlist_feedback(self, message):
-        self.playlist_feedback.setTextFormat(Qt.PlainText)
-        self.playlist_feedback.setText(message)
-        self.playlist_feedback.setProperty("active", True)
-        self.playlist_feedback.style().unpolish(self.playlist_feedback)
-        self.playlist_feedback.style().polish(self.playlist_feedback)
-        self.playlist_feedback.show()
-        self._feedback_timer.start(4500)
+        self._show_status(message, 4500)
 
     def _clear_playlist_feedback(self):
-        self.playlist_feedback.clear()
-        self.playlist_feedback.setProperty("active", False)
-        self.playlist_feedback.style().unpolish(self.playlist_feedback)
-        self.playlist_feedback.style().polish(self.playlist_feedback)
+        label = self.playlist_feedback
+        label.setText(getattr(self, "_status_default", ""))
+        label.setProperty("active", False)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
     def _add_to_new_playlist(self, track_ids):
         playlist_id = self.new_playlist()
@@ -2396,9 +2482,7 @@ class MainWindow(QMainWindow):
         self.refresh_library()
         count = len(track_ids)
         noun = "track" if count == 1 else "tracks"
-        self.statusBar().showMessage(
-            f"Removed {count} {noun} from the library. Audio files were kept.", 5000
-        )
+        self._show_status(f"Removed {count} {noun} from the library. Audio files were kept.", 5000)
 
     def _confirm_track_removal(self, track_ids):
         """Return the exclusion choice, or None when the user cancels."""
@@ -2456,7 +2540,7 @@ class MainWindow(QMainWindow):
             return
         self.library.update_tags(track.id, tags)
         self.refresh_library()
-        self.statusBar().showMessage(f"Tags saved: {Path(track.path).name}", 5000)
+        self._show_status(f"Tags saved: {Path(track.path).name}", 5000)
 
     # ------------------------------------------------------------------ settings & lifecycle
 

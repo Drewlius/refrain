@@ -8,7 +8,7 @@ import time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLabel
@@ -515,6 +515,69 @@ def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name)
         assert {track.id for track in library.tracks()}.isdisjoint(expected)
 
 
+def test_album_and_artist_tracks_do_not_fill_the_search_box(window):
+    window, library, _player = window
+    library._upsert(
+        "/music/Other.mp3",
+        Tags(title="Other", artist="Someone Else", album="Other Album"),
+        1.0,
+        100,
+    )
+    window.show_view("albums")
+    album_item = next(
+        window.albums_grid.item(row)
+        for row in range(window.albums_grid.count())
+        if window.albums_grid.item(row).text().startswith("Album\n")
+    )
+    window._album_activated(album_item)
+    assert window.search.text() == ""
+    assert {track.title for track in window.model.tracks} == {"A", "B", "C"}
+
+    window.show_view("tracks")
+    assert window.search.text() == ""
+    assert len(window.model.tracks) == 4
+
+    window.show_view("artists")
+    artist_item = window.artists_list.topLevelItem(0)
+    window._artist_activated(artist_item)
+    assert window.search.text() == ""
+    assert window.model.tracks
+
+
+def test_mouse_back_and_forward_buttons_move_through_views(window):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    window, _library, _player = window
+    window.show_view("albums")
+    album_item = window.albums_grid.item(0)
+    window._album_activated(album_item)
+    assert window._view_key == "tracks"
+    assert window.model.tracks
+
+    back = QMouseEvent(
+        QEvent.MouseButtonPress, QPointF(5, 5), Qt.BackButton, Qt.BackButton, Qt.NoModifier
+    )
+    assert window.eventFilter(window.table.viewport(), back)
+    assert window._view_key == "albums"
+    assert window.views.currentWidget() is window.albums_grid
+
+    forward = QMouseEvent(
+        QEvent.MouseButtonPress,
+        QPointF(5, 5),
+        Qt.ForwardButton,
+        Qt.ForwardButton,
+        Qt.NoModifier,
+    )
+    assert window.eventFilter(window.table.viewport(), forward)
+    assert window._view_key == "tracks"
+    assert window.search.text() == ""
+    assert window.model.tracks
+
+    window.go_back()
+    assert window._view_key == "albums"
+
+
 def test_favorites_heart_and_persistent_nav_entry(window):
     window, library, _player = window
     track = library.tracks()[0]
@@ -571,12 +634,12 @@ def test_quick_add_menu_includes_existing_and_new_playlist(window, monkeypatch):
 
 def test_sidebar_bottom_actions_are_themed_icons(window):
     window, _library, _player = window
-    assert list(window.side_action_buttons) == ["folder", "rescan", "equalizer", "settings"]
+    assert list(window.side_action_buttons) == ["settings", "equalizer", "folder", "rescan"]
     assert [button.toolTip() for button in window.side_action_buttons.values()] == [
+        "Settings",
+        "Equalizer",
         "Add Folder…",
         "Rescan Library",
-        "Equalizer",
-        "Settings",
     ]
     for button in window.side_action_buttons.values():
         assert button.text() == ""
@@ -589,6 +652,9 @@ def test_sidebar_bottom_actions_are_themed_icons(window):
     buttons = list(window.side_action_buttons.values())
     group_center = (buttons[0].geometry().left() + buttons[-1].geometry().right()) / 2
     assert abs(group_center - window.side_footer.width() / 2) <= 2
+    footer_bottom = window.side_footer.mapTo(window, QPoint(0, window.side_footer.height())).y()
+    assert window.height() - footer_bottom <= 8
+    assert not window.statusBar().isVisible()
 
 
 def test_announcement_ducks_music_around_a_constant_voice_level(window, monkeypatch):
