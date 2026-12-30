@@ -3,6 +3,7 @@
 import json
 import os
 import threading
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -477,6 +478,34 @@ def test_multi_selection_adds_all_selected_tracks_to_playlist(window, view_name)
         remove = next(action for action in menu.actions() if "from Library" in action.text())
         remove.trigger()
         assert {track.id for track in library.tracks()}.isdisjoint(expected)
+
+
+def test_announcement_ducks_music_around_a_constant_voice_level(window, monkeypatch):
+    window, _library, player = window
+    events = []
+    monkeypatch.setattr(player, "set_volume", lambda value: events.append(("music", round(value))))
+    monkeypatch.setattr(
+        main_window, "play_wav", lambda wav, volume: events.append(("voice", volume))
+    )
+    window._dj_preferences = {"voice_volume": 75, "duck_volume": 25}
+    window.volume.setValue(80)
+    events.clear()
+
+    window._begin_announcement([{"track_id": 1, "wav": "/tmp/dj.wav", "duration": 1.0}])
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        _app.processEvents()
+        if ("voice", 75) in events and not window._announcement_active:
+            break
+        time.sleep(0.02)
+
+    voice_at = events.index(("voice", 75))
+    music = [value for kind, value in events if kind == "music"]
+    assert [value for kind, value in events if kind == "voice"] == [75]
+    assert min(music) == 25
+    assert music.index(25) < voice_at
+    assert events[-1] == ("music", 80)
+    assert not window._announcement_active
 
 
 def test_remove_selected_tracks_uses_one_confirmation_and_keeps_files(window, tmp_path):
