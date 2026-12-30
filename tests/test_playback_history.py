@@ -326,6 +326,10 @@ def test_albums_opens_the_original_artwork_wall(window):
     assert grid.gridSize().height() == 216
     assert grid.gridSize().width() >= 186
     assert grid.item(0).text() == "Album\nArtist"
+    deadline = time.monotonic() + 5
+    while grid.item(0).icon().isNull() and time.monotonic() < deadline:
+        _app.processEvents()
+        time.sleep(0.01)
     assert not grid.item(0).icon().isNull()
     window._album_activated(grid.item(0))
     assert window.views.currentWidget() is window.table
@@ -364,6 +368,18 @@ def test_album_wall_fills_the_window_width(window):
     window._apply_zoom(150)
     _app.processEvents()
     assert right_gap() <= 24
+
+
+def test_album_wall_is_kept_when_leaving_and_returning(window):
+    window, _library, _player = window
+    window.show_view("albums")
+    first_item = window.albums_grid.item(0)
+    assert first_item is not None
+
+    window.show_view("tracks")
+    window.show_view("albums")
+
+    assert window.albums_grid.item(0) is first_item
 
 
 def test_album_wall_and_track_background_share_disk_cache(window, tmp_path, monkeypatch):

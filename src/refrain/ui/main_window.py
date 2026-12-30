@@ -87,7 +87,7 @@ from ..search import tag_query, track_filter
 from ..tags import SUPPORTED_EXTENSIONS, read_tags, write_tags
 from ..theme import ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, apply_theme, display_zoom, scaled
 from ..tts import play_wav, release_reverb, synthesize_announcement
-from .covers import cover_image, cover_pixmap, cover_source, fallback_icon
+from .covers import cover_image, cover_pixmap, cover_source
 from .eq_dialog import EqualizerDialog
 from .settings_dialog import SettingsDialog, ZoomControl
 from .tag_editor import TagEditorDialog
@@ -374,6 +374,8 @@ class MainWindow(QMainWindow):
         self._cover_pool.setMaxThreadCount(2)
         self._album_cover_generation = 0
         self._album_cover_items = {}
+        self._album_cover_pending = {}
+        self._albums_signature = None
         self._cover_animation = None
         self._floating_cover = None
         self._really_quit = False
@@ -782,6 +784,8 @@ class MainWindow(QMainWindow):
 
     def _apply_view(self, key):
         self._cancel_cover_animation()
+        if key != "albums":
+            self._cancel_album_covers()
         self._nav_buttons[key].setChecked(True)
         self._view_playlist = None
         self._view_key = key
@@ -796,6 +800,7 @@ class MainWindow(QMainWindow):
         self._apply_view(key)
 
     def _apply_playlist(self, playlist_id):
+        self._cancel_album_covers()
         self._view_playlist = playlist_id
         self._view_key = "playlist"
         self.views.setCurrentIndex(0)
@@ -980,39 +985,65 @@ class MainWindow(QMainWindow):
             self._cover_animation.stop()
             self._finish_cover_animation()
 
-    def _refresh_albums(self):
+    def _start_album_cover_workers(self):
+        size = self.albums_grid.iconSize().width()
+        for path, name in list(self._album_cover_pending.items()):
+            self._cover_pool.start(
+                AlbumCoverWorker(self._bridge, self._album_cover_generation, path, name, size)
+            )
+
+    def _cancel_album_covers(self):
         self._cover_pool.clear()
         self._album_cover_generation += 1
+
+    def _refresh_albums(self):
+        size = self.albums_grid.iconSize().width()
+        signature = (
+            size,
+            tuple(
+                (track.id, track.path, track.album, track.album_artist or track.artist)
+                for track in self.model.tracks
+            ),
+        )
+        if signature == self._albums_signature and self.albums_grid.count():
+            self._start_album_cover_workers()
+            self._fit_album_wall()
+            return
+        self._albums_signature = signature
+        self._cancel_album_covers()
         self._album_cover_items = {}
-        self.albums_grid.clear()
+        self._album_cover_pending = {}
         albums = {}
         for track in self.model.tracks:
             key = (track.album, track.album_artist or track.artist)
             albums.setdefault(key, []).append(track)
-        size = self.albums_grid.iconSize().width()
-        for (album, artist), tracks in sorted(
-            albums.items(), key=lambda item: (item[0][0] or "Unknown Album").lower()
-        ):
-            track = tracks[0]
-            name = album or "Unknown Album"
-            artist_name = artist or "Unknown Artist"
-            query = f"{tag_query('album', album, exact=True)} {tag_query('albumcredit', artist, exact=True)}"
-            item = QListWidgetItem(f"{name}\n{artist_name}")
-            item.setIcon(fallback_icon(name, size))
-            item.setData(Qt.UserRole, query)
-            item.setData(GROUP_TRACK_IDS, [track.id for track in tracks])
-            item.setTextAlignment(Qt.AlignHCenter)
-            item.setToolTip(track.path)
-            self.albums_grid.addItem(item)
-            self._album_cover_items.setdefault(track.path, []).append(item)
-            self._cover_pool.start(
-                AlbumCoverWorker(self._bridge, self._album_cover_generation, track.path, name, size)
-            )
+        self.albums_grid.setUpdatesEnabled(False)
+        try:
+            self.albums_grid.clear()
+            for (album, artist), tracks in sorted(
+                albums.items(), key=lambda item: (item[0][0] or "Unknown Album").lower()
+            ):
+                track = tracks[0]
+                name = album or "Unknown Album"
+                artist_name = artist or "Unknown Artist"
+                query = f"{tag_query('album', album, exact=True)} {tag_query('albumcredit', artist, exact=True)}"
+                item = QListWidgetItem(f"{name}\n{artist_name}")
+                item.setData(Qt.UserRole, query)
+                item.setData(GROUP_TRACK_IDS, [track.id for track in tracks])
+                item.setTextAlignment(Qt.AlignHCenter)
+                item.setToolTip(track.path)
+                self.albums_grid.addItem(item)
+                self._album_cover_items.setdefault(track.path, []).append(item)
+                self._album_cover_pending[track.path] = name
+        finally:
+            self.albums_grid.setUpdatesEnabled(True)
+        self._start_album_cover_workers()
         self._fit_album_wall()
 
     def _on_album_cover(self, generation, path, image):
         if generation != self._album_cover_generation:
             return
+        self._album_cover_pending.pop(path, None)
         icon = QIcon(QPixmap.fromImage(image))
         for item in self._album_cover_items.get(path, []):
             item.setIcon(icon)
