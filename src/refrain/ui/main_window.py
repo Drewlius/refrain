@@ -211,10 +211,11 @@ def _transport_pixmap(kind, color, filled, size=28):
 
 def transport_icon(kind, color, active_color, size=28):
     icon = QIcon()
-    icon.addPixmap(_transport_pixmap(kind, color, False, size), QIcon.Normal, QIcon.Off)
-    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Normal, QIcon.On)
-    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Active, QIcon.Off)
-    icon.addPixmap(_transport_pixmap(kind, active_color, True, size), QIcon.Active, QIcon.On)
+    unchecked = _transport_pixmap(kind, color, False, size)
+    checked = _transport_pixmap(kind, active_color, True, size)
+    for mode in (QIcon.Normal, QIcon.Active):
+        icon.addPixmap(unchecked, mode, QIcon.Off)
+        icon.addPixmap(checked, mode, QIcon.On)
     return icon
 
 
@@ -453,7 +454,7 @@ class MainWindow(QMainWindow):
 
         self._nav_buttons = {}
         self._nav_group = QButtonGroup(self)
-        self._nav_group.setExclusive(True)
+        self._nav_group.setExclusive(False)
         for key, label in [
             ("tracks", "Tracks"),
             ("albums", "Albums"),
@@ -475,21 +476,30 @@ class MainWindow(QMainWindow):
 
         side.addSpacing(16)
         self.playlist_spacing = side.itemAt(side.count() - 1)
-        playlists_header = QHBoxLayout()
+        playlists_header_frame = QFrame()
+        playlists_header_frame.setFrameShape(QFrame.NoFrame)
+        playlists_header = QHBoxLayout(playlists_header_frame)
+        playlists_header.setContentsMargins(0, 0, 0, 0)
+        playlists_header.setSpacing(0)
         playlists_label = QLabel("Playlists")
         playlists_label.setObjectName("sideSection")
+        playlists_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        playlists_label.setIndent(0)
+        playlists_label.setMinimumWidth(0)
+        playlists_header.addStretch(1)
         playlists_header.addWidget(playlists_label)
-        self.new_playlist_button = new_playlist = QPushButton("+")
-        new_playlist.setObjectName("sideAction")
-        new_playlist.setFixedWidth(28)
+        self.new_playlist_button = new_playlist = QPushButton()
+        new_playlist.setObjectName("sideIconButton")
+        new_playlist.setFixedSize(28, 28)
         new_playlist.setToolTip("New playlist")
-        new_playlist.clicked.connect(self.new_playlist)
+        new_playlist.setCursor(Qt.PointingHandCursor)
+        new_playlist.clicked.connect(lambda: self.new_playlist())
         playlists_header.addWidget(new_playlist)
-        side.addLayout(playlists_header)
+        playlists_header.addStretch(1)
+        side.addWidget(playlists_header_frame)
 
         self.playlists_list = QListWidget()
         self.playlists_list.setObjectName("playlistsList")
-        self.playlists_list.setMaximumHeight(180)
         self.playlists_list.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.playlists_list.setTextElideMode(Qt.ElideNone)
         self.playlists_list.itemActivated.connect(
@@ -500,14 +510,13 @@ class MainWindow(QMainWindow):
         )
         self.playlists_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.playlists_list.customContextMenuRequested.connect(self._playlist_menu)
-        side.addWidget(self.playlists_list)
+        side.addWidget(self.playlists_list, 1)
 
-        side.addStretch(1)
         self.side_footer = footer = QFrame()
         footer.setObjectName("sideFooter")
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(6, 4, 6, 2)
-        footer_layout.setSpacing(14)
+        footer_layout.setSpacing(8)
         footer_layout.addStretch(1)
         self.side_action_buttons = {}
         for kind, tooltip, slot in [
@@ -599,7 +608,11 @@ class MainWindow(QMainWindow):
         self.albums_grid.setViewMode(QListWidget.IconMode)
         self.albums_grid.setIconSize(QSize(150, 150))
         self.albums_grid.setGridSize(QSize(186, 216))
-        self.albums_grid.setResizeMode(QListWidget.Adjust)
+        self.albums_grid.setResizeMode(QListWidget.Fixed)
+        self._album_fit_timer = QTimer(self)
+        self._album_fit_timer.setSingleShot(True)
+        self._album_fit_timer.setInterval(100)
+        self._album_fit_timer.timeout.connect(self._fit_album_wall)
         self.albums_grid.setMovement(QListWidget.Static)
         self.albums_grid.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.albums_grid.setWordWrap(True)
@@ -692,6 +705,11 @@ class MainWindow(QMainWindow):
         for kind, button in buttons.items():
             button.setIcon(themed_side_icon(kind, color, max(24, size)))
             button.setIconSize(QSize(size, size))
+        plus = getattr(self, "new_playlist_button", None)
+        if plus is not None:
+            active = self.app.palette().color(QPalette.HighlightedText)
+            plus.setIcon(transport_icon("plus", color, active, max(24, size)))
+            plus.setIconSize(QSize(size, size))
 
     def _refresh_transport_icons(self, size=26):
         palette = self.app.palette()
@@ -723,10 +741,12 @@ class MainWindow(QMainWindow):
         self.side_layout.setSpacing(scale(4))
         self.logo_spacing.changeSize(0, scale(18))
         self.playlist_spacing.changeSize(0, scale(16))
-        self.new_playlist_button.setFixedWidth(scale(28))
-        self.playlists_list.setMaximumHeight(scale(180))
+        self.new_playlist_button.setFixedSize(scale(28), scale(28))
         for button in self.side_action_buttons.values():
             button.setFixedSize(scale(38), scale(38))
+        footer_layout = self.side_footer.layout()
+        footer_layout.setContentsMargins(scale(6), scale(4), scale(6), scale(2))
+        footer_layout.setSpacing(scale(8))
         self._refresh_side_icons(scale(22))
         self.content_layout.setContentsMargins(scale(16), scale(12), scale(16), 0)
         self.content_layout.setSpacing(scale(10))
@@ -735,6 +755,7 @@ class MainWindow(QMainWindow):
         self.artists_list.header().set_zoom(value)
         self.albums_grid.setIconSize(QSize(scale(150), scale(150)))
         self._fit_album_wall()
+        QTimer.singleShot(0, self._fit_album_wall)
         if previous != value and self._view_key == "albums":
             self._refresh_albums()
         self.player_layout.setContentsMargins(0, scale(4), 0, scale(8))
@@ -785,7 +806,8 @@ class MainWindow(QMainWindow):
         self._cancel_cover_animation()
         if key != "albums":
             self._cancel_album_covers()
-        self._nav_buttons[key].setChecked(True)
+        for nav_key, button in self._nav_buttons.items():
+            button.setChecked(nav_key == key)
         self._view_playlist = None
         self._view_key = key
         self.playlists_list.clearSelection()
@@ -1183,18 +1205,22 @@ class MainWindow(QMainWindow):
         feedback.setAlignment(Qt.AlignCenter)
         feedback.setMinimumWidth(0)
         feedback.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        controls.addWidget(feedback, 1)
 
-        controls.addSpacing(16)
-        self.volume_spacing = controls.itemAt(controls.count() - 1)
+        right_layout = QHBoxLayout()
+        right_layout.setSpacing(0)
+        right_layout.addWidget(feedback, 1)
+        right_layout.addSpacing(16)
+        self.volume_spacing = right_layout.itemAt(right_layout.count() - 1)
         self.volume_icon = volume_icon = QLabel()
         volume_icon.setPixmap(style.standardIcon(QStyle.SP_MediaVolume).pixmap(QSize(18, 18)))
-        controls.addWidget(volume_icon)
+        right_layout.addWidget(volume_icon)
+        right_layout.addSpacing(6)
         self.volume = QSlider(Qt.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(120)
         self.volume.valueChanged.connect(self._volume_changed)
-        controls.addWidget(self.volume)
+        right_layout.addWidget(self.volume)
+        controls.addLayout(right_layout, 1)
         bar.addLayout(controls)
         return bar
 
@@ -2278,7 +2304,7 @@ class MainWindow(QMainWindow):
             )
 
     def _fit_album_wall(self):
-        width = self.albums_grid.viewport().width()
+        width = self.albums_grid.maximumViewportSize().width()
         if width <= 0:
             return
         reserve = (
@@ -2289,7 +2315,9 @@ class MainWindow(QMainWindow):
         available = width - reserve
         target = scaled(186, self._zoom)
         columns = max(1, available // target)
-        self.albums_grid.setGridSize(QSize(available // columns, scaled(216, self._zoom)))
+        size = QSize(available // columns, scaled(216, self._zoom))
+        if size != self.albums_grid.gridSize():
+            self.albums_grid.setGridSize(size)
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.MouseButtonPress and event.button() == Qt.BackButton:
@@ -2300,8 +2328,12 @@ class MainWindow(QMainWindow):
             return True
         if event.type() == QEvent.Resize and watched is self.table.viewport():
             self.empty_label.resize(event.size())
-        if event.type() == QEvent.Resize and watched is self.albums_grid.viewport():
-            self._fit_album_wall()
+        if (
+            event.type() == QEvent.Resize
+            and watched is self.albums_grid.viewport()
+            and event.size().width() != event.oldSize().width()
+        ):
+            self._album_fit_timer.start()
         return super().eventFilter(watched, event)
 
     def _header_menu(self, pos):
@@ -2460,7 +2492,14 @@ class MainWindow(QMainWindow):
         self.refresh_playlists()
         duplicate = len(track_ids) - added
         name = playlist["name"]
-        message = f"Added {added} to {name}." if added else f"Already in {name}."
+        if added == 1 and len(track_ids) == 1:
+            track = self.library.get(track_ids[0])
+            label = track.title if track is not None else "track"
+            message = f"Added {label} to {name}."
+        elif added:
+            message = f"Added {added} to {name}."
+        else:
+            message = f"Already in {name}."
         if added and duplicate:
             message += f" {duplicate} already in the playlist."
         self._show_playlist_feedback(message)

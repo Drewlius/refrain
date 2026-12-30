@@ -115,16 +115,11 @@ QPushButton#navButton {{
 }}
 QPushButton#navButton:hover {{ background: {border}; color: {accent}; }}
 QPushButton#navButton:checked {{ background: {accent}; color: {accent_text}; }}
-QPushButton#sideAction {{
-    text-align: left; padding: 8px 14px; border: none; border-radius: 6px;
-    background: transparent; color: {accent}; font-size: 15px; font-weight: 700;
-}}
-QPushButton#sideAction:hover {{ background: {alt}; color: {accent}; }}
 QPushButton#sideIconButton {{
     background: transparent; border: none; border-radius: 8px; padding: 6px;
 }}
 QPushButton#sideIconButton:hover {{ background: {alt}; }}
-QPushButton#sideIconButton:pressed {{ background: {accent}; }}
+QPushButton#sideIconButton:pressed {{ background: {border}; }}
 QPushButton#playButton {{
     background: {accent}; color: {accent_text}; border: none; border-radius: 23px;
 }}
@@ -157,18 +152,20 @@ QListWidget#albumGrid::item {{
 QListWidget#albumGrid::item:hover {{ background: {alt}; }}
 QListWidget#albumGrid::item:selected {{ background: {alt}; color: {accent}; }}
 QLabel#nowPlayingCover {{ background: {alt}; border-radius: 8px; }}
-QLabel#sideSection {{ color: {accent}; font-size: 17px; font-weight: 700; padding: 4px 6px; }}
+QLabel#sideSection {{
+    color: {accent}; font-size: 26px; font-weight: 800; padding: 4px 0;
+}}
 QListWidget#playlistsList {{ background: transparent; border: none; font-size: 15px; }}
 QListWidget#playlistsList::item {{
-    padding: 8px 10px; border-radius: 6px; background: {alt}; color: {text};
+    padding: 8px 10px; border-radius: 6px; background: {alt}; color: {accent};
 }}
 QListWidget#playlistsList::item:hover {{ background: {border}; }}
-QListWidget#playlistsList::item:selected {{ background: {alt}; color: {accent}; }}
+QListWidget#playlistsList::item:selected {{ background: {accent}; color: {accent_text}; }}
 QPushButton#quickAddButton {{
     border: none; border-radius: 8px; background: transparent; padding: 0;
 }}
 QPushButton#quickAddButton:hover {{ background: {alt}; }}
-QPushButton#quickAddButton:pressed {{ background: {accent}; }}
+QPushButton#quickAddButton:pressed {{ background: {border}; }}
 QPushButton#favoriteButton {{
     border: none; border-radius: 8px; background: transparent; padding: 0;
 }}

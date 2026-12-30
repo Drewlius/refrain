@@ -359,14 +359,20 @@ def test_album_wall_fills_the_window_width(window):
             - min(r.left() for r in rects)
         )
 
-    for width in (900, 1250, 1600):
+    QTest.qWait(150)
+    initial_size = grid.gridSize()
+    for width in (1000, 1100, 1200, 1300):
         window.resize(width, 700)
         _app.processEvents()
-        _app.processEvents()
+        assert grid.gridSize() == initial_size
+
+    for width in (900, 1250, 1600):
+        window.resize(width, 700)
+        QTest.qWait(150)
         assert right_gap() <= 24
 
     window._apply_zoom(150)
-    _app.processEvents()
+    QTest.qWait(150)
     assert right_gap() <= 24
 
 
@@ -666,7 +672,8 @@ def test_sidebar_bottom_actions_are_themed_icons(window):
         assert button.text() == ""
         assert not button.icon().isNull()
     assert window.side_footer.objectName() == "sideFooter"
-    assert window.new_playlist_button.text() == "+"
+    assert window.new_playlist_button.text() == ""
+    assert not window.new_playlist_button.icon().isNull()
     assert window.new_playlist_button.toolTip() == "New playlist"
     window.show()
     _app.processEvents()
@@ -676,6 +683,75 @@ def test_sidebar_bottom_actions_are_themed_icons(window):
     footer_bottom = window.side_footer.mapTo(window, QPoint(0, window.side_footer.height())).y()
     assert window.height() - footer_bottom <= 8
     assert not window.statusBar().isVisible()
+
+
+def test_icons_remain_visible_when_pressed_and_focused(window):
+    window, library, _player = window
+    window.settings.setValue("theme", "Catppuccin Mocha")
+    window._apply_zoom(112)
+    window.resize(1580, 1050)
+    window.show()
+    window.play_track(library.tracks()[0])
+    _app.processEvents()
+
+    def assert_visible(button):
+        _app.processEvents()
+        rect = button.rect().adjusted(6, 6, -6, -6)
+        rect.moveTopLeft(button.mapTo(window, rect.topLeft()))
+        image = window.grab(rect).toImage()
+        values = [
+            image.pixelColor(x, y).lightness()
+            for y in range(image.height())
+            for x in range(image.width())
+        ]
+        assert max(values) - min(values) > 60, button.toolTip()
+
+    for button in (
+        window.new_playlist_button,
+        window.quick_add_button,
+        window.favorite_button,
+        *window.side_action_buttons.values(),
+    ):
+        button.blockSignals(True)
+        QTest.mousePress(button, Qt.LeftButton)
+        assert_visible(button)
+        QTest.mouseRelease(button, Qt.LeftButton)
+        button.blockSignals(False)
+        QTest.mouseMove(window.table)
+        button.setFocus()
+        assert_visible(button)
+
+
+def test_playlist_selection_moves_the_highlight_off_the_nav_buttons(window):
+    window, library, _player = window
+    playlist_id = library.create_playlist("new for test")
+    window.refresh_playlists()
+    window.show_view("albums")
+    assert window._nav_buttons["albums"].isChecked()
+    item = window.playlists_list.item(0)
+    rect = window.playlists_list.visualItemRect(item)
+    QTest.mouseClick(window.playlists_list.viewport(), Qt.LeftButton, pos=rect.center())
+    _app.processEvents()
+    assert window._view_playlist == playlist_id
+    assert not any(button.isChecked() for button in window._nav_buttons.values())
+    window.show_view("tracks")
+    assert window._nav_buttons["tracks"].isChecked()
+    assert not window.playlists_list.selectedItems()
+
+
+def test_playlists_list_fills_the_sidebar_to_the_footer(window):
+    window, library, _player = window
+    for number in range(8):
+        library.create_playlist(f"List {number}")
+    window.refresh_playlists()
+    window.resize(1100, 900)
+    window.show()
+    _app.processEvents()
+    _app.processEvents()
+    list_geometry = window.playlists_list.geometry()
+    assert list_geometry.height() > 180
+    assert list_geometry.bottom() <= window.side_footer.geometry().top()
+    window.close()
 
 
 def test_announcement_ducks_music_around_a_constant_voice_level(window, monkeypatch):

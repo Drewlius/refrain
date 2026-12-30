@@ -257,8 +257,6 @@ def _reverb_cloned_voice(tts):
     global _reverb_voice, _reverb_voice_key
     config = reverb_config()
     reference_wav = _reference_wav(config["reference"])
-    # The resolved path changes when the source file is replaced, so a new
-    # recording at the same path cannot reuse the previous voice.
     key = (reference_wav, config["transcript"], config["language"])
     if _reverb_voice is None or _reverb_voice_key != key:
         _reverb_voice = tts.voice(reference_wav, config["transcript"], config["language"])
@@ -436,8 +434,6 @@ def synthesize_announcement(text, engine=None, status=None):
     if used != "reverb":
         _apply_pitch(wav, pitch_semitones())
     _normalize_wav(wav)
-    # Players take a moment to open the audio device, and synthesized speech
-    # starts at the first sample. Pad the head so startup eats silence.
     audio, rate = sf.read(wav)
     import numpy as np
 
