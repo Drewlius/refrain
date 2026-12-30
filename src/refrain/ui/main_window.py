@@ -559,6 +559,10 @@ class MainWindow(QMainWindow):
 
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction(
+            "Refrain on GitHub",
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/Drewlius/refrain")),
+        )
+        help_menu.addAction(
             "About Refrain",
             lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {__version__}"),
         )
