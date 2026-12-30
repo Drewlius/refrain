@@ -346,6 +346,9 @@ class SettingsDialog(QDialog):
         self.settings.setValue("tts/reverb/transcript", self.transcript.toPlainText().strip())
         self.settings.setValue("tts/reverb/variant", self.variant.currentData())
         self.settings.setValue("tts/pronunciations", self.pronunciations.text().strip())
+        # Synthesis runs in child processes that read the settings file, so
+        # flush now or they keep synthesizing with the previous voice.
+        self.settings.sync()
 
     def _verify(self):
         token = self.token.text().strip()

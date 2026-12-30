@@ -256,11 +256,12 @@ def _reference_wav(reference):
 def _reverb_cloned_voice(tts):
     global _reverb_voice, _reverb_voice_key
     config = reverb_config()
-    key = (config["reference"], config["transcript"], config["language"])
+    reference_wav = _reference_wav(config["reference"])
+    # The resolved path changes when the source file is replaced, so a new
+    # recording at the same path cannot reuse the previous voice.
+    key = (reference_wav, config["transcript"], config["language"])
     if _reverb_voice is None or _reverb_voice_key != key:
-        _reverb_voice = tts.voice(
-            _reference_wav(config["reference"]), config["transcript"], config["language"]
-        )
+        _reverb_voice = tts.voice(reference_wav, config["transcript"], config["language"])
         _reverb_voice_key = key
     return _reverb_voice
 
