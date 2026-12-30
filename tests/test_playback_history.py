@@ -84,6 +84,7 @@ def window(monkeypatch, tmp_path):
     window = MainWindow(_app, library, player, Mpris())
     window._update_track_background = lambda animate: None
     yield window, library, player
+    window.hide()
     window.scrobbler.close()
     window.tray.hide()
     library.close()

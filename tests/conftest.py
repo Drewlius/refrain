@@ -1,9 +1,12 @@
 """Shared fixtures: real audio files generated with ffmpeg (no fixtures in repo)."""
 
+import os
 import shutil
 import subprocess
 
 import pytest
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 FFMPEG = shutil.which("ffmpeg")
 
