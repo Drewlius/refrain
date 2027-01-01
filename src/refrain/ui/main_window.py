@@ -494,7 +494,14 @@ class MainWindow(QMainWindow):
         new_playlist.setToolTip("New playlist")
         new_playlist.setCursor(Qt.PointingHandCursor)
         new_playlist.clicked.connect(lambda: self.new_playlist())
-        playlists_header.addWidget(new_playlist)
+        # Offset the button down 5px and left 3px: the top margin drops it,
+        # and the 6px right margin shifts the centered wrapper left 3px
+        # while keeping the button at the wrapper's left edge.
+        self.new_playlist_wrapper = QWidget()
+        new_playlist_layout = QVBoxLayout(self.new_playlist_wrapper)
+        new_playlist_layout.setContentsMargins(0, 5, 6, 0)
+        new_playlist_layout.addWidget(new_playlist)
+        playlists_header.addWidget(self.new_playlist_wrapper)
         playlists_header.addStretch(1)
         side.addWidget(playlists_header_frame)
 
@@ -742,6 +749,7 @@ class MainWindow(QMainWindow):
         self.logo_spacing.changeSize(0, scale(18))
         self.playlist_spacing.changeSize(0, scale(16))
         self.new_playlist_button.setFixedSize(scale(28), scale(28))
+        self.new_playlist_wrapper.layout().setContentsMargins(0, scale(5), scale(6), 0)
         for button in self.side_action_buttons.values():
             button.setFixedSize(scale(38), scale(38))
         footer_layout = self.side_footer.layout()
@@ -909,10 +917,48 @@ class MainWindow(QMainWindow):
             self.refresh_playlists()
 
     def _delete_playlist(self, playlist_id):
+        if not self._confirm_playlist_delete(playlist_id):
+            return
         self.library.delete_playlist(playlist_id)
         if self._view_playlist == playlist_id:
             self.show_view("tracks")
         self.refresh_playlists()
+
+    def _confirm_playlist_delete(self, playlist_id):
+        """Return True only when the user confirms the deletion."""
+        if not self.settings.value("playlists/confirm_delete", True, type=bool):
+            return True
+        name = next(
+            (
+                playlist["name"]
+                for playlist in self.library.playlists()
+                if playlist["id"] == playlist_id
+            ),
+            "this playlist",
+        )
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Delete Playlist")
+        layout = QVBoxLayout(dialog)
+        label = QLabel(f"Delete playlist '{name}'?")
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        note = QLabel("This removes the playlist only. Your tracks stay in the library.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        dont_ask = QCheckBox("Don't ask me again.")
+        layout.addWidget(dont_ask)
+        buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
+        buttons.button(QDialogButtonBox.No).setDefault(True)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        accepted = dialog.exec() == QDialog.Accepted
+        skip_confirmation = dont_ask.isChecked()
+        dialog.deleteLater()
+        if accepted and skip_confirmation:
+            self.settings.setValue("playlists/confirm_delete", False)
+        return accepted
 
     def show_settings(self, *, display=False):
         self.settings_dialog = dialog = SettingsDialog(
@@ -923,7 +969,7 @@ class MainWindow(QMainWindow):
                 ("Add Files…", self.add_files),
                 ("Rescan Folders and Files", self.rescan),
                 ("Manage Excluded Files…", self._show_excluded_files),
-                ("Reset All ‘Don’t Ask Again’ Prompts", self._reset_library_prompts),
+                ("Reset All ‘Don’t Ask Again’ Prompts", self._reset_confirmation_prompts),
             ),
         )
         if display:
@@ -1150,6 +1196,7 @@ class MainWindow(QMainWindow):
         self.quick_add_button.setToolTip("Add current track to playlist")
         self.quick_add_button.setFixedSize(38, 38)
         self.quick_add_button.setIconSize(QSize(26, 26))
+        self.quick_add_button.setCheckable(True)
         self.quick_add_button.clicked.connect(self._show_quick_add_playlist)
         transport_row.addWidget(self.quick_add_button)
 
@@ -1450,9 +1497,7 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self)
         dialog.setWindowTitle("Advanced Search")
         layout = QVBoxLayout(dialog)
-        example = QLabel(
-            'Combine tag filters, for example: artist:"An Artist" date:2020 genre:rock'
-        )
+        example = QLabel("Advanced Syntax Search.")
         example.setWordWrap(True)
         layout.addWidget(example)
         form = QFormLayout()
@@ -1600,9 +1645,10 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
-    def _reset_library_prompts(self):
+    def _reset_confirmation_prompts(self):
         self.settings.setValue("library/confirm_remove", True)
         self.settings.setValue("library/prevent_reimport", False)
+        self.settings.setValue("playlists/confirm_delete", True)
         QMessageBox.information(self.settings_dialog, APP_NAME, "Confirmation prompts restored.")
 
     def rescan(self):
@@ -2224,10 +2270,13 @@ class MainWindow(QMainWindow):
     def _show_quick_add_playlist(self):
         track = getattr(self, "_current", None)
         if track is None or not track.id:
+            self.quick_add_button.setChecked(False)
             self._show_playlist_feedback("Nothing playing to add.")
             return
         menu = self._quick_add_menu(track)
+        self.quick_add_button.setChecked(True)
         menu.exec(self.quick_add_button.mapToGlobal(self.quick_add_button.rect().bottomLeft()))
+        self.quick_add_button.setChecked(False)
 
     def _update_favorite_button(self):
         button = getattr(self, "favorite_button", None)

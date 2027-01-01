@@ -120,17 +120,15 @@ QPushButton#sideIconButton {{
 }}
 QPushButton#sideIconButton:hover {{ background: {alt}; }}
 QPushButton#sideIconButton:pressed {{ background: {border}; }}
-QPushButton#playButton {{
-    background: {accent}; color: {accent_text}; border: none; border-radius: 23px;
-}}
-QPushButton#playButton:hover {{ background: {text}; }}
+QPushButton#playButton {{ border: none; border-radius: 23px; background: transparent; }}
+QPushButton#playButton:hover {{ background: {alt}; }}
 QPushButton#transportButton {{ border: none; border-radius: 19px; background: transparent; }}
 QPushButton#transportButton:hover {{ background: {alt}; }}
 QPushButton#transportToggle {{
     border: 1px solid {border}; border-radius: 8px; background: transparent;
-    color: {subtext}; font-size: 12px;
+    color: {accent}; font-size: 12px;
 }}
-QPushButton#transportToggle:hover {{ background: {alt}; color: {text}; }}
+QPushButton#transportToggle:hover {{ background: {alt}; color: {accent}; }}
 QPushButton#transportToggle:checked {{
     background: {accent}; color: {accent_text}; border-color: {accent}; font-weight: 700;
 }}
@@ -165,7 +163,8 @@ QPushButton#quickAddButton {{
     border: none; border-radius: 8px; background: transparent; padding: 0;
 }}
 QPushButton#quickAddButton:hover {{ background: {alt}; }}
-QPushButton#quickAddButton:pressed {{ background: {border}; }}
+QPushButton#quickAddButton:checked {{ background: {accent}; }}
+QPushButton#quickAddButton:disabled {{ background: transparent; }}
 QPushButton#favoriteButton {{
     border: none; border-radius: 8px; background: transparent; padding: 0;
 }}

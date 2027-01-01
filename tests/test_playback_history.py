@@ -659,6 +659,55 @@ def test_quick_add_menu_includes_existing_and_new_playlist(window, monkeypatch):
     assert [item.id for item in library.playlist_tracks(created["id"])] == [track.id]
 
 
+def test_delete_playlist_cancels_and_keeps_playlist(window, monkeypatch):
+    window, library, _player = window
+    playlist_id = library.create_playlist("Keep Me")
+    seen = {}
+
+    def fake_exec(dialog):
+        seen["title"] = dialog.windowTitle()
+        seen["checkboxes"] = [box.text() for box in dialog.findChildren(QCheckBox)]
+        return QDialog.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    window._delete_playlist(playlist_id)
+    assert seen["title"] == "Delete Playlist"
+    assert "Don't ask me again." in seen["checkboxes"]
+    assert [item["id"] for item in library.playlists()] == [playlist_id]
+    assert window.settings.value("playlists/confirm_delete", True, type=bool) is True
+
+
+def test_delete_playlist_dont_ask_again_suppresses_prompt(window, monkeypatch):
+    window, library, _player = window
+    playlist_id = library.create_playlist("Delete Me")
+
+    def fake_exec(dialog):
+        for box in dialog.findChildren(QCheckBox):
+            if box.text() == "Don't ask me again.":
+                box.setChecked(True)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    window._delete_playlist(playlist_id)
+    assert library.playlists() == []
+    assert window.settings.value("playlists/confirm_delete", True, type=bool) is False
+
+    second_id = library.create_playlist("Delete Me Too")
+    window._delete_playlist(second_id)
+    assert library.playlists() == []
+
+
+def test_reset_confirmation_prompts_restores_playlist_delete_prompt(window, monkeypatch):
+    window, _library, _player = window
+    window.settings.setValue("playlists/confirm_delete", False)
+    window.settings.setValue("library/confirm_remove", False)
+    window.settings_dialog = window
+    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *args, **kwargs: None)
+    window._reset_confirmation_prompts()
+    assert window.settings.value("playlists/confirm_delete", True, type=bool) is True
+    assert window.settings.value("library/confirm_remove", True, type=bool) is True
+
+
 def test_sidebar_bottom_actions_are_themed_icons(window):
     window, _library, _player = window
     assert list(window.side_action_buttons) == ["settings", "equalizer", "folder", "rescan"]
