@@ -11,14 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (
-    QApplication,
-    QCheckBox,
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QPushButton,
-)
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLabel
 
 from refrain import control, mcp_server
 from refrain.library import Library
@@ -715,52 +708,84 @@ def test_reset_confirmation_prompts_restores_playlist_delete_prompt(window, monk
     assert window.settings.value("library/confirm_remove", True, type=bool) is True
 
 
-def test_add_to_library_chooser_offers_folder_and_single_file(window, monkeypatch):
-    window, _library, _player = window
-    chosen = []
-
-    monkeypatch.setattr(window, "add_folder", lambda: chosen.append("folder"))
-    monkeypatch.setattr(window, "add_file", lambda: chosen.append("file"))
-
-    def fake_exec(dialog):
-        for button in dialog.findChildren(QPushButton):
-            if button.text() == "Add a folder…":
-                button.click()
-        return QDialog.Accepted
-
-    monkeypatch.setattr(QDialog, "exec", fake_exec)
-    window.add_to_library()
-    assert chosen == ["folder"]
-
-    def fake_exec_file(dialog):
-        for button in dialog.findChildren(QPushButton):
-            if button.text() == "Add an audio file…":
-                button.click()
-        return QDialog.Accepted
-
-    monkeypatch.setattr(QDialog, "exec", fake_exec_file)
-    window.add_to_library()
-    assert chosen == ["folder", "file"]
-
-
-def test_add_file_scans_single_file_only(window, monkeypatch):
+def test_add_to_library_scans_selected_path(window, monkeypatch, tmp_path):
     window, _library, _player = window
     scanned = []
+
     monkeypatch.setattr(window, "_start_scan", scanned.append)
-    monkeypatch.setattr(
-        main_window.QFileDialog,
-        "getOpenFileName",
-        lambda *args, **kwargs: ("/music/Single.mp3", ""),
-    )
-    window.add_file()
-    assert scanned == [["/music/Single.mp3"]]
+
+    def fake_exec(dialog):
+        dialog._selected_path = str(tmp_path)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(main_window._LibrarySourceDialog, "exec", fake_exec)
+    window.add_to_library()
+    assert scanned == [[str(tmp_path)]]
 
     scanned.clear()
-    monkeypatch.setattr(
-        main_window.QFileDialog, "getOpenFileName", lambda *args, **kwargs: ("", "")
-    )
-    window.add_file()
+    monkeypatch.setattr(main_window._LibrarySourceDialog, "exec", lambda self: QDialog.Rejected)
+    window.add_to_library()
     assert scanned == []
+
+
+def _library_source_dialog(window, tmp_path):
+    dialog = main_window._LibrarySourceDialog(window, str(tmp_path))
+    dialog.show()
+    _app.processEvents()
+    return dialog
+
+
+def _click_row(dialog, path):
+    view = dialog._view
+    index = view.model().index(str(path))
+    assert index.isValid()
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(index).center())
+    _app.processEvents()
+    return view
+
+
+def test_library_source_dialog_single_click_selects_directory_only(window, tmp_path):
+    window, _library, _player = window
+    music_dir = tmp_path / "Music"
+    music_dir.mkdir()
+    dialog = _library_source_dialog(window, tmp_path)
+    _click_row(dialog, music_dir)
+    assert dialog.result() == QDialog.Rejected
+    assert dialog.selected_path() is None
+    assert dialog._add_button.isEnabled()
+    dialog._add_button.click()
+    assert dialog.result() == QDialog.Accepted
+    assert dialog.selected_path() == str(music_dir)
+
+
+def test_library_source_dialog_double_click_enters_directory_then_file(window, tmp_path):
+    window, _library, _player = window
+    music_dir = tmp_path / "Music"
+    music_dir.mkdir()
+    song = music_dir / "Song.mp3"
+    song.write_bytes(b"")
+    dialog = _library_source_dialog(window, tmp_path)
+    view = dialog._view
+    view.activated.emit(view.model().index(str(music_dir)))
+    _app.processEvents()
+    assert dialog.result() == QDialog.Rejected
+    assert dialog.current_directory() == str(music_dir)
+    _click_row(dialog, song)
+    assert dialog.selected_path() is None
+    dialog._add_button.click()
+    assert dialog.result() == QDialog.Accepted
+    assert dialog.selected_path() == str(song)
+
+
+def test_library_source_dialog_double_click_file_opens_it(window, tmp_path):
+    window, _library, _player = window
+    song = tmp_path / "Song.mp3"
+    song.write_bytes(b"")
+    dialog = _library_source_dialog(window, tmp_path)
+    dialog._view.activated.emit(dialog._view.model().index(str(song)))
+    _app.processEvents()
+    assert dialog.result() == QDialog.Accepted
+    assert dialog.selected_path() == str(song)
 
 
 def test_sidebar_bottom_actions_are_themed_icons(window):

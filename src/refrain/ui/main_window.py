@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QDir,
     QEasingCurve,
     QEvent,
     QItemSelection,
@@ -52,6 +53,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFileSystemModel,
     QFormLayout,
     QFrame,
     QGraphicsOpacityEffect,
@@ -71,6 +73,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
+    QTreeView,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -305,6 +308,102 @@ class TracksModel(QAbstractTableModel):
         if role == Qt.UserRole:
             return track.id
         return None
+
+
+class _LibrarySourceDialog(QDialog):
+    """Picker that returns one directory or one audio file.
+
+    QFileDialog has no file-or-directory mode, so this uses a file-system
+    tree directly: a single click only selects, a double click enters a
+    directory or opens a file, and Add returns the selected directory or
+    audio file. Directories are always shown; only directories and
+    supported audio files can be added.
+    """
+
+    def __init__(self, parent, start_dir):
+        super().__init__(parent)
+        self.setWindowTitle("Add to Library")
+        zoom = getattr(parent, "_zoom", 100)
+        self.resize(scaled(560, zoom), scaled(420, zoom))
+        self._selected_path = None
+        self._current_dir = str(start_dir)
+        self._model = QFileSystemModel(self)
+        self._model.setFilter(QDir.Dirs | QDir.Files | QDir.NoDotAndDotDot)
+
+        layout = QVBoxLayout(self)
+        self._path_label = QLabel(self._current_dir)
+        self._path_label.setWordWrap(True)
+        layout.addWidget(self._path_label)
+        self._view = QTreeView(self)
+        self._view.setModel(self._model)
+        self._view.setSelectionMode(QAbstractItemView.SingleSelection)
+        self._view.setSelectionBehavior(QAbstractItemView.SelectRows)
+        for column in range(1, self._model.columnCount()):
+            self._view.setColumnHidden(column, True)
+        self._view.activated.connect(self._activated)
+        self._view.selectionModel().selectionChanged.connect(self._update_buttons)
+        layout.addWidget(self._view, 1)
+
+        buttons = QHBoxLayout()
+        self._up_button = QPushButton("Up")
+        self._up_button.clicked.connect(self._go_up)
+        buttons.addWidget(self._up_button)
+        home_button = QPushButton("Home")
+        home_button.clicked.connect(lambda: self._navigate_to(str(Path.home())))
+        buttons.addWidget(home_button)
+        buttons.addStretch(1)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        self._add_button = QPushButton("Add")
+        self._add_button.clicked.connect(self._accept_selection)
+        buttons.addWidget(self._add_button)
+        layout.addLayout(buttons)
+        self._navigate_to(self._current_dir)
+        self._update_buttons()
+
+    def selected_path(self):
+        return self._selected_path
+
+    def current_directory(self):
+        return self._current_dir
+
+    def _navigate_to(self, path):
+        if not Path(path).is_dir():
+            return
+        self._current_dir = str(path)
+        root = self._model.setRootPath(self._current_dir)
+        self._view.setRootIndex(root)
+        self._model.fetchMore(root)
+        self._path_label.setText(self._current_dir)
+        self._up_button.setEnabled(Path(self._current_dir).parent != Path(self._current_dir))
+        self._update_buttons()
+
+    def _go_up(self):
+        self._navigate_to(str(Path(self._current_dir).parent))
+
+    def _selection_path(self):
+        index = self._view.currentIndex()
+        return Path(self._model.filePath(index)) if index.isValid() else None
+
+    def _activated(self, index):
+        path = Path(self._model.filePath(index))
+        if path.is_dir():
+            self._navigate_to(str(path))
+        elif path.suffix.lower() in SUPPORTED_EXTENSIONS:
+            self._accept_selection()
+
+    def _accept_selection(self):
+        path = self._selection_path()
+        if path is not None and (path.is_dir() or path.suffix.lower() in SUPPORTED_EXTENSIONS):
+            self._selected_path = str(path)
+            self.accept()
+
+    def _update_buttons(self, *args):
+        path = self._selection_path()
+        self._add_button.setEnabled(
+            path is not None and (path.is_dir() or path.suffix.lower() in SUPPORTED_EXTENSIONS)
+        )
 
 
 class ScanWorker(QThread):
@@ -1598,45 +1697,15 @@ class MainWindow(QMainWindow):
         self.refresh_library()
 
     def add_to_library(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Add to Library")
-        layout = QVBoxLayout(dialog)
-        label = QLabel("Add a folder of music, or a single audio file.")
-        label.setWordWrap(True)
-        layout.addWidget(label)
-
-        def choose_folder():
-            dialog.accept()
-            self.add_folder()
-
-        def choose_file():
-            dialog.accept()
-            self.add_file()
-
-        folder_button = QPushButton("Add a folder…")
-        folder_button.clicked.connect(choose_folder)
-        layout.addWidget(folder_button)
-        file_button = QPushButton("Add an audio file…")
-        file_button.clicked.connect(choose_file)
-        layout.addWidget(file_button)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(dialog.reject)
-        layout.addWidget(cancel)
-        dialog.exec()
+        dialog = _LibrarySourceDialog(self, str(Path.home()))
+        if dialog.exec() == QDialog.Accepted and dialog.selected_path():
+            self._start_scan([dialog.selected_path()])
         dialog.deleteLater()
 
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
         if folder:
             self._start_scan([folder])
-
-    def add_file(self):
-        extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Add audio file", str(Path.home()), f"Audio files ({extensions})"
-        )
-        if path:
-            self._start_scan([path])
 
     def add_files(self):
         extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
