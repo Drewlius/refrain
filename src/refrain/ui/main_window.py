@@ -527,10 +527,10 @@ class MainWindow(QMainWindow):
         footer_layout.addStretch(1)
         self.side_action_buttons = {}
         for kind, tooltip, slot in [
-            ("settings", "Settings", self.show_settings),
+            ("settings", "settings", self.show_settings),
             ("equalizer", "Equalizer", self.show_equalizer),
-            ("folder", "Add Folder…", self.add_folder),
-            ("rescan", "Rescan Library", self.rescan),
+            ("folder", "Add to Library", self.add_to_library),
+            ("rescan", "Sync Library", self.rescan),
         ]:
             button = QPushButton()
             button.setObjectName("sideIconButton")
@@ -1597,10 +1597,46 @@ class MainWindow(QMainWindow):
         self._track_sorts.pop(self._view_playlist or self._view_key, None)
         self.refresh_library()
 
+    def add_to_library(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Add to Library")
+        layout = QVBoxLayout(dialog)
+        label = QLabel("Add a folder of music, or a single audio file.")
+        label.setWordWrap(True)
+        layout.addWidget(label)
+
+        def choose_folder():
+            dialog.accept()
+            self.add_folder()
+
+        def choose_file():
+            dialog.accept()
+            self.add_file()
+
+        folder_button = QPushButton("Add a folder…")
+        folder_button.clicked.connect(choose_folder)
+        layout.addWidget(folder_button)
+        file_button = QPushButton("Add an audio file…")
+        file_button.clicked.connect(choose_file)
+        layout.addWidget(file_button)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        dialog.exec()
+        dialog.deleteLater()
+
     def add_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
         if folder:
             self._start_scan([folder])
+
+    def add_file(self):
+        extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Add audio file", str(Path.home()), f"Audio files ({extensions})"
+        )
+        if path:
+            self._start_scan([path])
 
     def add_files(self):
         extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
@@ -1656,7 +1692,7 @@ class MainWindow(QMainWindow):
         if sources:
             self._start_scan(sources)
         else:
-            self.add_folder()
+            self.add_to_library()
 
     def _start_scan(self, roots):
         if self._scan_worker and self._scan_worker.isRunning():

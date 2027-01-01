@@ -11,7 +11,14 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QLabel
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QPushButton,
+)
 
 from refrain import control, mcp_server
 from refrain.library import Library
@@ -708,14 +715,62 @@ def test_reset_confirmation_prompts_restores_playlist_delete_prompt(window, monk
     assert window.settings.value("library/confirm_remove", True, type=bool) is True
 
 
+def test_add_to_library_chooser_offers_folder_and_single_file(window, monkeypatch):
+    window, _library, _player = window
+    chosen = []
+
+    monkeypatch.setattr(window, "add_folder", lambda: chosen.append("folder"))
+    monkeypatch.setattr(window, "add_file", lambda: chosen.append("file"))
+
+    def fake_exec(dialog):
+        for button in dialog.findChildren(QPushButton):
+            if button.text() == "Add a folder…":
+                button.click()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    window.add_to_library()
+    assert chosen == ["folder"]
+
+    def fake_exec_file(dialog):
+        for button in dialog.findChildren(QPushButton):
+            if button.text() == "Add an audio file…":
+                button.click()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec_file)
+    window.add_to_library()
+    assert chosen == ["folder", "file"]
+
+
+def test_add_file_scans_single_file_only(window, monkeypatch):
+    window, _library, _player = window
+    scanned = []
+    monkeypatch.setattr(window, "_start_scan", scanned.append)
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: ("/music/Single.mp3", ""),
+    )
+    window.add_file()
+    assert scanned == [["/music/Single.mp3"]]
+
+    scanned.clear()
+    monkeypatch.setattr(
+        main_window.QFileDialog, "getOpenFileName", lambda *args, **kwargs: ("", "")
+    )
+    window.add_file()
+    assert scanned == []
+
+
 def test_sidebar_bottom_actions_are_themed_icons(window):
     window, _library, _player = window
     assert list(window.side_action_buttons) == ["settings", "equalizer", "folder", "rescan"]
     assert [button.toolTip() for button in window.side_action_buttons.values()] == [
-        "Settings",
+        "settings",
         "Equalizer",
-        "Add Folder…",
-        "Rescan Library",
+        "Add to Library",
+        "Sync Library",
     ]
     for button in window.side_action_buttons.values():
         assert button.text() == ""
