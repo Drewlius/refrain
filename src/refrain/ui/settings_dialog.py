@@ -1,5 +1,6 @@
 """Settings dialog: ListenBrainz, DJ voice (Reverb/Piper), scrobbling toggle."""
 
+import sys
 import threading
 
 from PySide6.QtCore import Qt, Signal
@@ -269,6 +270,20 @@ class SettingsDialog(QDialog):
             max(0, self.variant.findData(settings.value("tts/reverb/variant", "int8")))
         )
         form.addRow("Model quality", self.variant)
+        self.backend = QComboBox()
+        self.backend.addItem("Auto (CUDA, ROCm or CPU)", "auto")
+        if getattr(sys, "frozen", False):
+            self.backend.addItem("AMD ROCm 7.2", "rocm7.2")
+        self.backend.addItem("CPU", "cpu")
+        self.backend.setCurrentIndex(
+            max(0, self.backend.findData(settings.value("tts/reverb/backend", "auto")))
+        )
+        form.addRow("Reverb acceleration", self.backend)
+        self.device = QLabel()
+        self.device.setWordWrap(True)
+        self.device.setTextFormat(Qt.TextFormat.PlainText)
+        self._refresh_device()
+        form.addRow("Last Reverb check", self.device)
 
         self.pronunciations = QLineEdit(settings.value("tts/pronunciations", ""))
         self.pronunciations.setPlaceholderText(
@@ -290,7 +305,7 @@ class SettingsDialog(QDialog):
         engine = self.engine.currentData()
         reverb_visible = engine in ("auto", "reverb")
         piper_visible = engine in ("auto", "piper")
-        for field in (self.reference_row, self.transcript, self.variant):
+        for field in (self.reference_row, self.transcript, self.variant, self.backend, self.device):
             self.voice_form.setRowVisible(field, reverb_visible)
         for field in (self.piper_voice, self.pitch):
             self.voice_form.setRowVisible(field, piper_visible)
@@ -334,8 +349,15 @@ class SettingsDialog(QDialog):
         threading.Thread(target=work, daemon=True).start()
 
     def _voice_tested(self, message):
+        self.settings.sync()
+        self._refresh_device()
         self.test_button.setEnabled(True)
         self.test_result.setText(message)
+
+    def _refresh_device(self):
+        self.device.setText(
+            self.settings.value("tts/reverb/last_device", "Run Test Voice to check")
+        )
 
     def _save_voice_settings(self):
         self.settings.setValue("tts/engine", self.engine.currentData())
@@ -345,6 +367,7 @@ class SettingsDialog(QDialog):
         self.settings.setValue("tts/reverb/reference", self.reference.text().strip())
         self.settings.setValue("tts/reverb/transcript", self.transcript.toPlainText().strip())
         self.settings.setValue("tts/reverb/variant", self.variant.currentData())
+        self.settings.setValue("tts/reverb/backend", self.backend.currentData())
         self.settings.setValue("tts/pronunciations", self.pronunciations.text().strip())
         self.settings.sync()
 

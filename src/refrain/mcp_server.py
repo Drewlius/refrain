@@ -352,8 +352,8 @@ def reverb_setup() -> str:
     """Read the saved Reverb settings, runtime status, hardware report, and setup steps.
     Configured means a reference path and transcript are saved. Ready to test also
     requires Auto or Reverb to be selected. Settings are unchanged."""
-    from .runtime import RUNTIME_DIR
-    from .tts import engine_choice, reverb_config, reverb_quality_configured
+    from .runtime import runtime_dir
+    from .tts import _settings, engine_choice, reverb_config, reverb_quality_configured
 
     config = reverb_config()
     transcript = config["transcript"]
@@ -362,7 +362,8 @@ def reverb_setup() -> str:
     configured = reference_set and transcript_set
     quality_configured = reverb_quality_configured()
     runtime_installed = (
-        importlib.util.find_spec("reverb_tts") is not None or (RUNTIME_DIR / ".complete").is_file()
+        importlib.util.find_spec("reverb_tts") is not None
+        or (runtime_dir(_settings().value("tts/reverb/backend", "auto")) / ".complete").is_file()
     )
     engine = engine_choice()
     ready_to_test = configured and engine in ("auto", "reverb")

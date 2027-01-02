@@ -192,12 +192,26 @@ def _reverb_snapshot(repository, revision, patterns, description, status):
 def _load_reverb(status=None):
     global _reverb_tts, _reverb_model_key, _reverb_voice, _reverb_voice_key
     variant = reverb_config()["variant"]
-    if _reverb_tts is not None and _reverb_model_key == variant:
+    settings = _settings()
+    backend = settings.value("tts/reverb/backend", "auto")
+    if _reverb_tts is not None and _reverb_model_key == (variant, backend):
         return _reverb_tts
 
-    from .runtime import prepare_reverb
+    from .runtime import prepare_reverb, verify_device
 
-    prepare_reverb(status=status)
+    try:
+        prepare_reverb(status=status, backend=backend)
+        import torch
+
+        device, description = verify_device(torch, backend)
+    except Exception as exc:
+        description = "Runtime unavailable"
+        if backend != "cpu":
+            description += ". Select CPU in DJ Voice to retry without acceleration."
+        settings.setValue("tts/reverb/last_device", description)
+        raise RuntimeError(f"{description} {exc}") from exc
+    settings.setValue("tts/reverb/last_device", description)
+    _report_status(status, f"Reverb: {description}")
 
     from reverb_tts import TTS
     from reverb_tts.tts import CODEC, CODEC_REVISION, REPOSITORY, REVISION
@@ -213,8 +227,8 @@ def _load_reverb(status=None):
         release_reverb()
     _report_status(status, "Loading Reverb-TTS model…")
     log.info("Loading Reverb-TTS weights (%s)", variant)
-    _reverb_tts = TTS.from_pretrained(model_path, variant=variant, codec=codec_path)
-    _reverb_model_key = variant
+    _reverb_tts = TTS.from_pretrained(model_path, variant=variant, codec=codec_path, device=device)
+    _reverb_model_key = (variant, backend)
     _reverb_voice = None
     _reverb_voice_key = None
     return _reverb_tts
@@ -300,10 +314,10 @@ def release_reverb():
 
 def _explicit_reverb_error(exc):
     detail = str(exc)
-    if "cuda" in detail.lower():
+    if "cuda" in detail.lower() or "hip error" in detail.lower():
         return RuntimeError(
             "Reverb-TTS could not use the GPU. Check GPU availability and free memory, "
-            "then try again. Refrain did not switch to Piper."
+            "or select CPU in DJ Voice. Refrain did not switch to Piper."
         )
     return RuntimeError(f"Reverb-TTS failed: {detail}. Refrain did not switch to Piper.")
 

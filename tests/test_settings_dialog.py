@@ -51,6 +51,13 @@ def test_only_selected_engine_controls_are_visible(monkeypatch):
     assert not dialog.reference.isHidden()
     assert not dialog.transcript.isHidden()
     assert not dialog.variant.isHidden()
+    assert not dialog.backend.isHidden()
+    dialog.backend.setCurrentIndex(dialog.backend.findData("cpu"))
+    dialog._save_voice_settings()
+    assert dialog.settings.value("tts/reverb/backend") == "cpu"
+    dialog.settings.setValue("tts/reverb/last_device", "ROCm: AMD Radeon " + "Pro " * 40)
+    dialog._voice_tested("Ready")
+    assert dialog.device.text().startswith("ROCm:")
 
     dialog.engine.setCurrentIndex(dialog.engine.findData("piper"))
     assert not dialog.piper_voice.isHidden()
@@ -58,6 +65,7 @@ def test_only_selected_engine_controls_are_visible(monkeypatch):
     assert dialog.reference.isHidden()
     assert dialog.transcript.isHidden()
     assert dialog.variant.isHidden()
+    assert dialog.backend.isHidden() and dialog.device.isHidden()
 
     dialog.engine.setCurrentIndex(dialog.engine.findData("espeak"))
     assert dialog.piper_voice.isHidden()

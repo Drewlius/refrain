@@ -37,7 +37,8 @@ a = Analysis(
     pathex=[str(ROOT / "src")],
     binaries=[],
     datas=collect_data_files("piper_tts")
-    + [(str(ROOT / "src" / "refrain" / "refrain.svg"), "refrain")],
+    + [(str(ROOT / "src" / "refrain" / "refrain.svg"), "refrain"),
+       (str(ROOT / "pyproject.toml"), "refrain")],
     hiddenimports=REVERB_STDLIB
     + [
         "cmath",

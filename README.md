@@ -2,18 +2,18 @@
 
 
 # <div align=center>Refrain</div>
-![Refrain hero banner](data/refrain-hero151.webp)
+![Refrain hero banner](data/refrain-hero.png)
 A modern, local-first music library and player for Linux, with a built-in MCP server that lets your AI agent act as a local DJ. The DJ Text-To-Speech engine runs on your machine.
 
 ---
 ## <div align=center>Requirements</div>
-The player needs Python 3.12+, mpv, ffmpeg, PyGObject, and PipeWire. DJ announcements are optional and need an MCP compatible agent-harness/app like opencode, codex, antigravity, etc. and one of the supported speech engines: `Reverb-TTS` (recommended), `Piper`, or `espeak-ng` (last-resort, robotic). All of which are are installed automatically and the hard parts configured for you. Minimal user setup required for Reverb-TTS engine.
+The player needs Python 3.12+, mpv, ffmpeg, PyGObject, Pyside6, PipeWire, and Wireplumber. DJ announcements are optional and need an MCP compatible agent-harness/app like opencode, codex, antigravity, etc. and one of the supported speech engines: `Reverb-TTS` (recommended), `Piper`, or `espeak-ng` (last-resort, robotic). All of which are are installed automatically and the hard parts configured for you. Minimal user setup required for Reverb-TTS engine.
 
 <details>
 <summary>Debian / Ubuntu</summary>
 
 ```sh
-sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg
+sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg python3-pyside6 
 ```
 
 </details>
@@ -22,7 +22,7 @@ sudo apt install python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg
 <summary>Arch Linux</summary>
 
 ```sh
-sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber
+sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber 
 ```
 
 </details>
@@ -31,7 +31,7 @@ sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber
 
 ### <div align=center>AppImage</div>
 
-- Downlaod it from the releases or this direct link [Refrain](https://github.com/Drewlius/refrain/releases/download/v1.1.0/Refrain-1.1.0-x86_64.AppImage)
+- Download the AppImage from the [latest Refrain release](https://github.com/Drewlius/refrain/releases/latest).
 
 ---
 
@@ -39,16 +39,18 @@ sudo pacman -S python python-gobject mpv ffmpeg pipewire wireplumber
 ```bash
 git clone https://github.com/Drewlius/refrain.git
 cd refrain
-./install.sh
+./install.sh --with-reverb
 .venv/bin/refrain
 ```
+
+- Pick a voice engine (I recomend --with-reverb hardware permitting)
 
 ```sh
 ./install.sh --with-piper
 ./install.sh --with-reverb
 ```
 
- - `--with-reverb` requires minimal manual setu. You must provide a clear audio voice clip for the voice, approx. 10s long. and a hand written transcriptoin of the words spoken in the audio file.
+- `--with-reverb` requires minimal manual setu. You must provide a clear audio voice clip for the voice, approx. 10s long. and a hand written transcriptoin of the words spoken in the audio file.
 - `--with-piper` downloads a default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high) (its decent enough).
 
 #### Optional launcher integration:
@@ -61,21 +63,19 @@ sed "s|Exec=refrain|Exec=$PWD/.venv/bin/refrain|" data/refrain.desktop \
 ---
 
 - On first launch, select **Add Folder** and import your music library. Files are not copied. The SQLite library at `~/.local/share/refrain/library.db` links to your files where they already exist.
-- The `instal.sh` script creates and configures `.venv`, installs the player and MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
+- The `instal.sh` script creates and configures `.venv`, installs the player and bundled MCP server, then verifies Python, PyGObject, PySide6, and libmpv.
 - To install the speech engine choose one of or both, I recommend `--with-reverb`:
-- you can download both at the same time with `./install.sh --with-reverb --with-piper ` However if hardware permits just install Reverb you will be much more pleased with that engine.
-- See [the complete DJ setup guide](docs/dj-setup.md) for furrther voice installation, agent mcp configuration, testing, and troubleshooting documentation.
+- you can download both at the same time with `./install.sh --with-reverb --with-piper` However if hardware permits just install Reverb you will be more satisfied with that engine.
+- See [the complete DJ setup guide](docs/dj-setup.md) for furrther guidance on the TTS, agent mcp configuration, testing, and troubleshooting.
 
 ---
 
-![Refrain Example](data/refrain_example.png)
+![Refrain-Example](data/refrain-example.png)
 ![Refrain-Settings](data/refrain-settings.png)
 ![Refrain-equalizer](data/refrain-equalizer.png)
 ![Refrain-albulms](data/refrain-albums.png)
 ## <div align=center> DJ mode</div>
 This is the fun part. Refrain ships a local MCP server (`refrain-mcp`). An AI agent can search your library, create playlists from your listening habits, control the queue, and speak DJ announcements with a Text-To-Speech voice.
-
-
 
 ### MCP configuration
 - An easy way to set up for OpenCode:
@@ -96,7 +96,7 @@ opencode mcp add refrain --global -- /absolute/path/to/refrain.AppImage --mcp
         "type": "local",
         "codemode": true,
         "command": [
-          "/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"
+          "/absolute/path/to/AppImage/Refrain-1.3.2-x86_64.AppImage", "--mcp"
         ]
       }
     }
@@ -119,7 +119,7 @@ opencode mcp add refrain --global -- /absolute/path/to/refrain/.venv/bin/refrain
         "type": "local",
         "command": ["/absolute/path/to/refrain/.venv/bin/refrain-mcp"],
         "disabled": false,
-        "codemode": false
+        "codemode": true
       }
     }
   }
@@ -134,13 +134,14 @@ opencode mcp add refrain --global -- /absolute/path/to/refrain/.venv/bin/refrain
 ### <div align=center>Voices</div>
 
 #### Reverb-TTS (Recommended)
+
 Install with `./install.sh --with-reverb`, then open, in the app **Settings > DJ Voice**. Supply approximately 10 seconds of clear reference audio, then manually type its exact transcript. Choose a model quality. int8 is recommended; use fp32 for
 best quality. Save, then click **Test Voice**.
 
 - Non-WAV clips are converted automatically with ffmpeg.
 - The first run downloads model weights from Hugging Face, later announcements run locally.
 
-#### Piper
+#### Piper (Fallback if hardware cannot support Reverb-tts)
 Install with `./install.sh --with-piper`. Our default voice: [Ryan](https://rhasspy.github.io/piper-samples/#en_US-ryan-high).Choose any installed voice and adjust pitch in **Settings > DJ Voice**.
 
 #### espeak-ng (last resort)
@@ -170,7 +171,7 @@ Import folders without copying anything. The SQLite database links to your files
 - **Shuffle and repeat:** shuffle on or off, repeat off, all, or one.
 - **Equalizer:** 10 bands from 31 Hz to 16 kHz plus preamp, presets, live apply, and persistent settings. The filter chain runs inside mpv.
 - **Custom playlists:** create your own, or ask your agent to build them and act as your DJ.
-- **Play history:** qualified listens update the Plays column and help your agent curate playlists around what you actually listen to.
+- **Play history:** qualified listens update the Plays column and help your agent curate playlists around what you actually listen to. As well as scrobble to listenbrainz if you set that up.
 
 ### Tag editor
 **Editable Tags:** `title`, `artist`, `album`, `album artist`, `genre`, `year`, and `track number`.

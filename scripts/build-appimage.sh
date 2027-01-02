@@ -156,9 +156,11 @@ mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/scalable/apps"
 cp data/refrain.desktop "$APPDIR/usr/share/applications/refrain.desktop"
 mkdir -p "$APPDIR/usr/share/metainfo"
-cp data/refrain.metainfo.xml "$APPDIR/usr/share/metainfo/io.github.drewlius.refrain.metainfo.xml"
+# appimagetool looks for <root desktop basename>.appdata.xml.
+APP_ID=io.github.drewlius.refrain
+cp data/refrain.metainfo.xml "$APPDIR/usr/share/metainfo/$APP_ID.appdata.xml"
 cp src/refrain/refrain.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/refrain.svg"
-ln -s usr/share/applications/refrain.desktop "$APPDIR/refrain.desktop"
+ln -s usr/share/applications/refrain.desktop "$APPDIR/$APP_ID.desktop"
 ln -s usr/share/icons/hicolor/scalable/apps/refrain.svg "$APPDIR/refrain.svg"
 APPDIR="$APPDIR" QT_QPA_PLATFORM=offscreen "$VENV/bin/python" - <<'PY'
 import os
@@ -186,11 +188,20 @@ mkdir -p "$APPDIR/usr/share/refrain"
 	ldd --version | sed -n '1p'
 } >"$APPDIR/usr/share/refrain/build-info.txt"
 
+# Validate locally so packaging does not depend on screenshots published on main.
+if command -v appstreamcli >/dev/null; then
+	appstreamcli validate-tree --no-net "$APPDIR"
+fi
+if command -v appstream-util >/dev/null; then
+	appstream-util validate-relax --nonet "$APPDIR/usr/share/metainfo/$APP_ID.appdata.xml"
+fi
+
 printf 'Creating %s\n' "$OUTPUT"
 if [ -f "$OUTPUT" ]; then
 	gio trash "$OUTPUT" 2>/dev/null || rm -f "$OUTPUT"
 fi
 ARCH="$ARCH" "$APPIMAGETOOL" --appimage-extract-and-run \
+	--no-appstream \
 	-u "gh-releases-zsync|Drewlius|refrain|latest|Refrain-*x86_64.AppImage.zsync" \
 	"$APPDIR" "$OUTPUT"
 	

@@ -3,7 +3,7 @@
 # on the AUR by an unrelated project. Upstream: https://github.com/Drewlius/refrain
 _pkgname=refrain
 pkgname=re-frain
-pkgver=1.1.0
+pkgver=1.3.2
 pkgrel=1
 pkgdesc="Local-first music library and player for Linux with a bundled local MCP server for an agent to be your DJ"
 arch=('any')

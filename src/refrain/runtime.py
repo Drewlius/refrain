@@ -9,8 +9,8 @@ from pathlib import Path
 
 REVERB_REQUIREMENTS = (
     "reverb-tts==1.0.1",
-    "torch==2.15.0",
-    "torchaudio==2.11.1",
+    "torch==2.11.0",
+    "torchaudio==2.11.0",
     "transformers==5.27.1",
     "kernels==0.19.1",
     "huggingface-hub==2.7.0",
@@ -23,8 +23,32 @@ RUNTIME_DIR = (
     Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     / "refrain"
     / "runtimes"
-    / "reverb-1"
+    / "reverb-2"
 )
+
+
+def runtime_dir(backend):
+    if backend not in ("auto", "rocm7.2", "cpu"):
+        raise ValueError("Invalid Reverb acceleration setting")
+    return RUNTIME_DIR / backend
+
+
+def verify_device(torch, backend):
+    if backend == "cpu":
+        return "cpu", "CPU (selected)"
+    if not torch.cuda.is_available():
+        if backend != "auto" or torch.version.hip or torch.version.cuda:
+            raise RuntimeError("The installed GPU runtime cannot access a compatible GPU.")
+        return "cpu", "CPU (no compatible GPU detected)"
+    name = "ROCm" if torch.version.hip else "CUDA"
+    if backend.startswith("cu") and name != "CUDA":
+        raise RuntimeError("The installed PyTorch build lacks CUDA support.")
+    if backend.startswith("rocm") and name != "ROCm":
+        raise RuntimeError("The installed PyTorch build lacks ROCm support.")
+    # Both HIP and CUDA expose torch.cuda. Force a kernel launch and host read.
+    if torch.ones(4, device="cuda").sum().item() != 4:
+        raise RuntimeError("GPU calculation failed.")
+    return "cuda", f"{name}: {torch.cuda.get_device_name()}"
 
 
 def _report(status, message):
@@ -32,7 +56,7 @@ def _report(status, message):
         status(message)
 
 
-def prepare_reverb(status=None):
+def prepare_reverb(status=None, backend="auto"):
     """Install and expose Reverb's runtime on first use in the AppImage."""
     if "reverb_tts" in sys.modules or importlib.util.find_spec("reverb_tts") is not None:
         return
@@ -46,15 +70,16 @@ def prepare_reverb(status=None):
     if uv is None:
         raise RuntimeError("The AppImage Reverb runtime installer is unavailable")
 
-    RUNTIME_DIR.parent.mkdir(parents=True, exist_ok=True)
+    target = runtime_dir(backend)
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     lock_path = RUNTIME_DIR.parent / "reverb-install.lock"
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not (RUNTIME_DIR / ".complete").is_file():
+        if not (target / ".complete").is_file():
             _report(
-                status, "Downloading the Reverb GPU runtime. This is several GB and happens once…"
+                status, f"Downloading the Reverb runtime ({backend}). This can take several GB…"
             )
-            temporary = Path(tempfile.mkdtemp(prefix=".reverb-runtime-", dir=RUNTIME_DIR.parent))
+            temporary = Path(tempfile.mkdtemp(prefix=".reverb-runtime-", dir=RUNTIME_DIR))
             try:
                 subprocess.run(
                     [
@@ -66,19 +91,21 @@ def prepare_reverb(status=None):
                         "--python",
                         f"{sys.version_info.major}.{sys.version_info.minor}",
                         "--no-compile-bytecode",
+                        "--torch-backend",
+                        backend,
                         *REVERB_REQUIREMENTS,
                     ],
                     check=True,
                 )
                 (temporary / ".complete").write_text("ok\n")
-                if RUNTIME_DIR.exists():
-                    shutil.rmtree(RUNTIME_DIR)
-                temporary.rename(RUNTIME_DIR)
+                if target.exists():
+                    shutil.rmtree(target)
+                temporary.rename(target)
             except Exception:
                 shutil.rmtree(temporary, ignore_errors=True)
                 raise
-        _report(status, "Reverb GPU runtime ready")
+        _report(status, "Reverb runtime installed")
 
-    runtime = str(RUNTIME_DIR)
+    runtime = str(target)
     if runtime not in sys.path:
         sys.path.insert(0, runtime)

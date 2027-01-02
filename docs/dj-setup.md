@@ -10,14 +10,14 @@ Install the system packages first.
 
 Debian or Ubuntu:
 
-```sh
-sudo apt install git python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg pipewire wireplumber
+```bash
+sudo apt install git python3 python3-venv python3-gi gir1.2-glib-2.0 mpv ffmpeg pipewire wireplumber python3-pyside6
 ```
 
 Arch Linux:
 
-```sh
-sudo pacman -S git python python-gobject mpv ffmpeg pipewire wireplumber
+```bash
+sudo pacman -S git python python-gobject mpv ffmpeg pipewire wireplumber pyside6
 ```
 
 PipeWire must also be running. Most Linux desktops already have it. If you just installed it for the first time, log out and back in, then check `wpctl status` before continuing.
@@ -25,29 +25,34 @@ PipeWire must also be running. Most Linux desktops already have it. If you just 
 Clone and install Refrain:
 
 ```sh
-git clone <repo-url> refrain
-cd refrain
-./install.sh
+git clone https://github.com/drewlius/refrain
+cd ./refrain
+./install.sh --with-reverb --with-piper
 ```
 
-The installer creates and configures `.venv`, installs the player and MCP
+> You can choose either or both or none of `--with-reverb` and/or `--with-piper`
+>> Further info below.
+
+- The installer creates and configures `.venv`, installs the player and MCP
 server, and verifies Python, PyGObject, PySide6, and libmpv. It handles the
 required `include-system-site-packages` setting automatically.
 
-To install a speech engine at the same time, use one of these instead:
+- To install a speech engine at the same time, use one of these instead:
 
-```sh
+```bash
+cd ./refrain
+source .venv/bin/activate
 ./install.sh --with-piper
 ./install.sh --with-reverb
 ```
 
-You can combine both options. `--with-piper` also downloads the default Ryan
-voice, so no separate model download is needed.
+> `--with-piper` also downloads the default Ryan voice, so no separate model download is needed.
 
 Start the app:
 
-```sh
-.venv/bin/refrain
+```bash
+soure ./.venv/bin/activate
+.venv/bin/refrain && deactivate
 ```
 
 Use **Add Folder** to import your music before asking the agent to build a playlist. Keep Refrain running while using playback or DJ tools.
@@ -58,8 +63,9 @@ Use **Add Folder** to import your music before asking the agent to build a playl
 
 Install the engine:
 
-```sh
-.venv/bin/pip install -e '.[reverb]'
+```bash
+source ./.venv/bin/activate
+./install.sh --with-reverb
 ```
 
 In Refrain, open **Settings > DJ Voice**:
@@ -82,6 +88,7 @@ If you used `./install.sh --with-piper`, the engine and default Ryan voice are
 already installed. Otherwise, install them with:
 
 ```sh
+source .venv/bin/activate
 .venv/bin/pip install -e '.[tts]'
 mkdir -p ~/.local/share/refrain/voices
 .venv/bin/python -m piper.download_voices \
@@ -159,7 +166,7 @@ If you use the AppImage instead of a source build, use the AppImage file with `-
 ```json
 "refrain": {
   "type": "local",
-  "command": ["/home/you/Applications/Refrain-1.1.0-x86_64.AppImage", "--mcp"]
+  "command": ["/home/you/Applications/Refrain-1.3.2-x86_64.AppImage", "--mcp"]
 }
 ```
 
@@ -178,7 +185,7 @@ Register a local stdio server whose command is the absolute path to
 
 ## 4. Test the connection
 
-With Refrain running, ask your agent to:
+With Refrain running, Copy and paste this to your agent after configuring the MCP or ask the agent to configure the MCP if you are having trouble:
 
 1. Call `list_playlists`.
 2. Call `search_tracks` and show a few results.
@@ -215,6 +222,7 @@ Use the Refrain MCP tools to create a 10 song playlist with a consistent theme. 
 ## Troubleshooting
 
 - **The agent cannot see Refrain tools:** check the absolute command path, run `opencode mcp list`, and use `/reload`. For other clients, reconnect the MCP server after changing its configuration.
+> For an agent application other than opencode you will have to use the documentation rovided by the app and the docmenttaion i provided to infeer how to configure the MCP for your specific app or you can just ask he agent to set it up for you.
 - **A tool says "Is Refrain running?":** open Refrain or ask the agent to call `start_app`. Wait for `app_status` to report ready, then try again.
 - **Reverb is not configured or announcements fail:** ask the agent to call `reverb_setup`. It reports what is missing and the exact setup steps, including the first-run runtime download.
 - **Piper is unavailable:** confirm that both the `.onnx` and `.onnx.json` files for your selected voice are in `~/.local/share/refrain/voices`.

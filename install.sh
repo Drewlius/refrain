@@ -13,11 +13,12 @@ Usage: ./install.sh [options]
 
 Options:
   --with-piper   Install Piper and download the default Ryan voice
-  --with-reverb  Install Reverb-TTS for voice cloning
+  --with-reverb  Install Reverb-TTS and detect CUDA, ROCm or CPU
   --dev          Install test and lint dependencies
   -h, --help     Show this help
 
 Run without options to install the player and MCP server.
+Override detection with UV_TORCH_BACKEND=cpu or UV_TORCH_BACKEND=rocm7.2.
 EOF
 }
 
@@ -113,7 +114,18 @@ if ! "$VENV/bin/python" -c 'from PySide6.QtWidgets import QApplication' >/dev/nu
 fi
 
 printf 'Installing Refrain with extras: %s\n' "$EXTRAS"
-"$VENV/bin/python" -m pip install -e ".[$EXTRAS]"
+if [ "$WITH_REVERB" -eq 1 ]; then
+	BACKEND=${UV_TORCH_BACKEND:-auto}
+	UV=$(command -v uv || true)
+	if [ -z "$UV" ]; then
+		"$VENV/bin/python" -m pip install 'uv>=0.12.5'
+		UV="$VENV/bin/uv"
+	fi
+	printf 'Selecting PyTorch for Reverb (backend: %s)\n' "$BACKEND"
+	PYTHONPATH="$ROOT/src" "$VENV/bin/python" scripts/install-reverb.py "$UV" "$BACKEND" "$EXTRAS"
+else
+	"$VENV/bin/python" -m pip install -e ".[$EXTRAS]"
+fi
 
 DATA_HOME=${XDG_DATA_HOME:-"$HOME/.local/share"}
 ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"
@@ -162,8 +174,8 @@ player.close()
 print("Python, PyGObject, PySide6, and libmpv are working")
 PY
 
-printf '\nRefrain is installed. Start it with:\n  %s\n' "$VENV/bin/refrain"
+printf '\nRefrain is installed. Start it with:\n\nsource '$VENV'/bin/activate %s\n'"$VENV/bin/refrain"
 if [ "$WITH_REVERB" -eq 1 ]; then
-	printf 'Configure Reverb in Settings > DJ Voice. The first test downloads its model.\n'
+	printf '\n\nConfigure Reverb in Settings > DJ Voice. The first test downloads its model.\n'
 fi
 printf 'DJ setup guide: %s\n' "$ROOT/docs/dj-setup.md"

@@ -8,7 +8,7 @@ synthesised speech at full level. First run downloads the Reverb runtime
 and model weights, so it needs network access and can take a while.
 
 Usage:
-    dbus-run-session -- python3 packaging/verify-reverb.py Refrain-1.1.0-x86_64.AppImage
+    dbus-run-session -- python3 scripts/verify-reverb.py Refrain-1.3.2-x86_64.AppImage
 
 Options:
     --variant NAME   Reverb model variant to load (default: int8, the

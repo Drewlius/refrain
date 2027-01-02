@@ -76,7 +76,7 @@ jobs:
               mpv --no-config --ao=null --vo=null --video=no --terminal=no --really-quiet \
                 --no-ytdl --af="lavfi=[volume=1.00dB,equalizer=f=1000:width_type=o:width=1.0:g=1.00]" \
                 /tmp/smoke.wav
-              packaging/build-appimage.sh
+              scripts/build-appimage.sh
               appimage=$(find dist -maxdepth 1 -name "*.AppImage" -print -quit)
               work=$(mktemp -d)
               (cd "$work" && /workspace/"$appimage" --appimage-extract >/dev/null)

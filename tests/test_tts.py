@@ -16,6 +16,9 @@ class FakeSettings:
     def value(self, key, default=None):
         return self.values.get(key, default)
 
+    def setValue(self, key, value):
+        self.values[key] = value
+
 
 def install_voice(directory, name):
     (directory / f"{name}.onnx").touch()
@@ -152,6 +155,8 @@ def test_reverb_download_and_cached_status_are_distinct(monkeypatch):
 
 
 def test_successful_reverb_model_load_is_cached(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    monkeypatch.setattr("refrain.runtime.verify_device", lambda *args: ("cuda", "ROCm"))
     settings = FakeSettings({"tts/reverb/variant": "fp16"})
     monkeypatch.setattr(tts, "_settings", lambda: settings)
     monkeypatch.setattr(tts, "_reverb_tts", None)
@@ -173,7 +178,8 @@ def test_successful_reverb_model_load_is_cached(monkeypatch):
     assert tts._load_reverb(status=statuses.append) is model
     assert tts._load_reverb(status=statuses.append) is model
     assert len(loads) == 1
-    assert statuses == ["Loading Reverb-TTS model…"]
+    assert loads[0][1]["device"] == "cuda"
+    assert statuses == ["Reverb: ROCm", "Loading Reverb-TTS model…"]
 
 
 def test_release_reverb_clears_model_voice_and_cuda_cache(monkeypatch):

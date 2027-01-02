@@ -43,5 +43,5 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends \
                 ca-certificates dbus espeak-ng python3
-              dbus-run-session -- python3 packaging/verify-reverb.py "$0"
+              dbus-run-session -- python3 scripts/verify-reverb.py "$0"
             ' "/work/$(basename "$appimage")"
