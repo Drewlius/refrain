@@ -136,13 +136,13 @@ QPushButton#transportToggle[repeatOnce="true"] {{
     border-color: {accent}; color: {accent};
 }}
 QLabel#playlistFeedback {{
-    background: transparent; color: {text}; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; color: {accent}; border: 1px solid transparent; border-radius: 6px;
     padding: 8px; font-weight: 700;
 }}
 QLabel#playlistFeedback[active="true"] {{
     background: {alt}; border-color: {accent};
 }}
-QLabel#emptyState {{ color: {subtext}; font-size: 16px; }}
+QLabel#emptyState {{ color: {accent}; font-size: 16px; }}
 QListWidget#albumGrid {{ background: {window}; border: none; }}
 QListWidget#albumGrid::item {{
     background: {base}; border-radius: 10px; padding: 8px; color: {text};
@@ -177,7 +177,7 @@ QTableView, QTreeWidget {{
     selection-background-color: {accent}; selection-color: {accent_text};
 }}
 QHeaderView::section {{
-    background: {window}; color: {subtext}; border: none;
+    background: {window}; color: {accent}; border: none;
     padding: 6px 8px; font-weight: 600;
 }}
 QTableView::item {{ padding: 4px 6px; border: none; }}
@@ -199,7 +199,10 @@ QMenu::item {{ padding: 6px 24px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {accent}; color: {accent_text}; }}
 QStatusBar {{ background: {window}; color: {subtext}; }}
 QLabel#nowPlayingTitle {{ font-size: 15px; font-weight: 700; }}
-QLabel#nowPlayingArtist, QLabel#trackTotals {{ color: {subtext}; }}
+QLabel#nowPlayingTitle, QLabel#nowPlayingArtist, QLabel#trackTotals,
+QLabel#elapsedTime, QLabel#trackDuration, QPushButton#advancedSearch {{ color: {accent}; }}
+QPushButton#advancedSearch:pressed {{ color: {accent_text}; }}
+QLineEdit#librarySearch {{ color: {accent}; placeholder-text-color: {accent}; selection-color: {accent_text}; }}
 QLabel#sectionTitle {{ font-size: 18px; font-weight: 700; padding: 4px; }}
 QToolTip {{ background: {alt}; color: {text}; border: 1px solid {border}; padding: 4px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

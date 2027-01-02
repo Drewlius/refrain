@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from PySide6.QtCore import (
     QAbstractTableModel,
-    QDir,
     QEasingCurve,
     QEvent,
     QItemSelection,
@@ -53,7 +52,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFileSystemModel,
     QFormLayout,
     QFrame,
     QGraphicsOpacityEffect,
@@ -73,7 +71,6 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
-    QTreeView,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -310,100 +307,42 @@ class TracksModel(QAbstractTableModel):
         return None
 
 
-class _LibrarySourceDialog(QDialog):
-    """Picker that returns one directory or one audio file.
-
-    QFileDialog has no file-or-directory mode, so this uses a file-system
-    tree directly: a single click only selects, a double click enters a
-    directory or opens a file, and Add returns the selected directory or
-    audio file. Directories are always shown; only directories and
-    supported audio files can be added.
-    """
+class _LibrarySourceDialog(QFileDialog):
+    """Keep normal Open navigation and offer a separate folder action."""
 
     def __init__(self, parent, start_dir):
         super().__init__(parent)
+        self.setOption(QFileDialog.DontUseNativeDialog)
         self.setWindowTitle("Add to Library")
-        zoom = getattr(parent, "_zoom", 100)
-        self.resize(scaled(560, zoom), scaled(420, zoom))
-        self._selected_path = None
-        self._current_dir = str(start_dir)
-        self._model = QFileSystemModel(self)
-        self._model.setFilter(QDir.Dirs | QDir.Files | QDir.NoDotAndDotDot)
+        self.setFileMode(QFileDialog.ExistingFiles)
+        self.setDirectory(str(start_dir))
+        extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
+        self.setNameFilter(f"Audio files ({extensions})")
+        self.setOption(QFileDialog.HideNameFilterDetails)
+        self.folder = None
+        buttons = self.findChild(QDialogButtonBox)
+        self.folder_button = buttons.addButton("Import This Folder", QDialogButtonBox.ActionRole)
+        self.folder_button.setAutoDefault(False)
+        self.folder_button.clicked.connect(self._import_folder)
+        for view in self.findChildren(QAbstractItemView):
+            if view.objectName() in ("treeView", "listView"):
+                view.selectionModel().selectionChanged.connect(self._update_folder)
+        self.directoryEntered.connect(self._update_folder)
 
-        layout = QVBoxLayout(self)
-        self._path_label = QLabel(self._current_dir)
-        self._path_label.setWordWrap(True)
-        layout.addWidget(self._path_label)
-        self._view = QTreeView(self)
-        self._view.setModel(self._model)
-        self._view.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._view.setSelectionBehavior(QAbstractItemView.SelectRows)
-        for column in range(1, self._model.columnCount()):
-            self._view.setColumnHidden(column, True)
-        self._view.activated.connect(self._activated)
-        self._view.selectionModel().selectionChanged.connect(self._update_buttons)
-        layout.addWidget(self._view, 1)
+    def _update_folder(self, *args):
+        paths = self.selectedFiles()
+        selected = bool(paths) and paths[0] != self.directory().absolutePath()
+        self.folder_button.setText("Import Selected Folder" if selected else "Import This Folder")
+        self.folder_button.setEnabled(not paths or (len(paths) == 1 and Path(paths[0]).is_dir()))
 
-        buttons = QHBoxLayout()
-        self._up_button = QPushButton("Up")
-        self._up_button.clicked.connect(self._go_up)
-        buttons.addWidget(self._up_button)
-        home_button = QPushButton("Home")
-        home_button.clicked.connect(lambda: self._navigate_to(str(Path.home())))
-        buttons.addWidget(home_button)
-        buttons.addStretch(1)
-        cancel = QPushButton("Cancel")
-        cancel.clicked.connect(self.reject)
-        buttons.addWidget(cancel)
-        self._add_button = QPushButton("Add")
-        self._add_button.clicked.connect(self._accept_selection)
-        buttons.addWidget(self._add_button)
-        layout.addLayout(buttons)
-        self._navigate_to(self._current_dir)
-        self._update_buttons()
-
-    def selected_path(self):
-        return self._selected_path
-
-    def current_directory(self):
-        return self._current_dir
-
-    def _navigate_to(self, path):
-        if not Path(path).is_dir():
+    def _import_folder(self):
+        paths = self.selectedFiles()
+        if len(paths) > 1:
             return
-        self._current_dir = str(path)
-        root = self._model.setRootPath(self._current_dir)
-        self._view.setRootIndex(root)
-        self._model.fetchMore(root)
-        self._path_label.setText(self._current_dir)
-        self._up_button.setEnabled(Path(self._current_dir).parent != Path(self._current_dir))
-        self._update_buttons()
-
-    def _go_up(self):
-        self._navigate_to(str(Path(self._current_dir).parent))
-
-    def _selection_path(self):
-        index = self._view.currentIndex()
-        return Path(self._model.filePath(index)) if index.isValid() else None
-
-    def _activated(self, index):
-        path = Path(self._model.filePath(index))
-        if path.is_dir():
-            self._navigate_to(str(path))
-        elif path.suffix.lower() in SUPPORTED_EXTENSIONS:
-            self._accept_selection()
-
-    def _accept_selection(self):
-        path = self._selection_path()
-        if path is not None and (path.is_dir() or path.suffix.lower() in SUPPORTED_EXTENSIONS):
-            self._selected_path = str(path)
-            self.accept()
-
-    def _update_buttons(self, *args):
-        path = self._selection_path()
-        self._add_button.setEnabled(
-            path is not None and (path.is_dir() or path.suffix.lower() in SUPPORTED_EXTENSIONS)
-        )
+        folder = paths[0] if paths else self.directory().absolutePath()
+        if Path(folder).is_dir():
+            self.folder = folder
+            self.done(QDialog.Accepted)
 
 
 class ScanWorker(QThread):
@@ -616,6 +555,11 @@ class MainWindow(QMainWindow):
         )
         self.playlists_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.playlists_list.customContextMenuRequested.connect(self._playlist_menu)
+        delete = self.playlists_list.addAction("Delete Playlist…")
+        delete.setShortcut(Qt.Key_Delete)
+        delete.setShortcutContext(Qt.WidgetShortcut)
+        delete.setAutoRepeat(False)
+        delete.triggered.connect(self._delete_selected_playlist)
         side.addWidget(self.playlists_list, 1)
 
         self.side_footer = footer = QFrame()
@@ -658,12 +602,14 @@ class MainWindow(QMainWindow):
 
         search_row = QHBoxLayout()
         self.search = QLineEdit()
+        self.search.setObjectName("librarySearch")
         self.search.setPlaceholderText("Search your music…")
         self.search.setToolTip('Try artist:"An Artist" album:"An Album" year:2020 genre:rock')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_library)
         search_row.addWidget(self.search, 1)
         advanced = QPushButton("Advanced Search…")
+        advanced.setObjectName("advancedSearch")
         advanced.clicked.connect(self._advanced_search)
         search_row.addWidget(advanced)
         content.addLayout(search_row)
@@ -671,14 +617,13 @@ class MainWindow(QMainWindow):
         self.playlist_feedback = QLabel()
         self.playlist_feedback.setObjectName("playlistFeedback")
         self.playlist_feedback.setAlignment(Qt.AlignCenter)
-        self.playlist_feedback.setWordWrap(True)
         self._feedback_timer = QTimer(self)
         self._feedback_timer.setSingleShot(True)
         self._feedback_timer.timeout.connect(self._clear_playlist_feedback)
 
-        self.import_button = QPushButton("Select a music folder to scan…")
+        self.import_button = QPushButton("Add to Library…")
         self.import_button.setObjectName("accentButton")
-        self.import_button.clicked.connect(self.add_folder)
+        self.import_button.clicked.connect(self.add_to_library)
         content.addWidget(self.import_button)
 
         self.model = TracksModel(self)
@@ -761,8 +706,7 @@ class MainWindow(QMainWindow):
     def _build_menu(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&File")
-        file_menu.addAction("Add Folder…", self.add_folder)
-        file_menu.addAction("Add Files…", self.add_files)
+        file_menu.addAction("Add to Library…", self.add_to_library)
         file_menu.addAction("Rescan Library", self.rescan)
         file_menu.addAction("New Playlist…", self.new_playlist)
         file_menu.addSeparator()
@@ -1006,8 +950,16 @@ class MainWindow(QMainWindow):
         if item is not None:
             playlist_id = item.data(Qt.UserRole)
             menu.addAction("Rename…", lambda: self._rename_playlist(playlist_id))
-            menu.addAction("Delete", lambda: self._delete_playlist(playlist_id))
-        menu.exec(self.playlists_list.viewport().mapToGlobal(pos))
+            delete = menu.addAction("Delete Playlist…")
+        chosen = menu.exec(self.playlists_list.viewport().mapToGlobal(pos))
+        menu.deleteLater()
+        if item is not None and chosen is delete:
+            self._delete_playlist(playlist_id)
+
+    def _delete_selected_playlist(self):
+        items = self.playlists_list.selectedItems()
+        if items:
+            self._delete_playlist(items[0].data(Qt.UserRole))
 
     def _rename_playlist(self, playlist_id):
         name, ok = QInputDialog.getText(self, "Rename Playlist", "New name:")
@@ -1025,8 +977,6 @@ class MainWindow(QMainWindow):
 
     def _confirm_playlist_delete(self, playlist_id):
         """Return True only when the user confirms the deletion."""
-        if not self.settings.value("playlists/confirm_delete", True, type=bool):
-            return True
         name = next(
             (
                 playlist["name"]
@@ -1045,18 +995,14 @@ class MainWindow(QMainWindow):
         note = QLabel("This removes the playlist only. Your tracks stay in the library.")
         note.setWordWrap(True)
         layout.addWidget(note)
-        dont_ask = QCheckBox("Don't ask me again.")
-        layout.addWidget(dont_ask)
-        buttons = QDialogButtonBox(QDialogButtonBox.Yes | QDialogButtonBox.No)
-        buttons.button(QDialogButtonBox.No).setDefault(True)
-        buttons.accepted.connect(dialog.accept)
+        buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
+        delete = buttons.addButton("Delete", QDialogButtonBox.DestructiveRole)
+        delete.clicked.connect(dialog.accept)
+        buttons.button(QDialogButtonBox.Cancel).setDefault(True)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         accepted = dialog.exec() == QDialog.Accepted
-        skip_confirmation = dont_ask.isChecked()
         dialog.deleteLater()
-        if accepted and skip_confirmation:
-            self.settings.setValue("playlists/confirm_delete", False)
         return accepted
 
     def show_settings(self, *, display=False):
@@ -1064,8 +1010,7 @@ class MainWindow(QMainWindow):
             self.settings,
             self,
             library_actions=(
-                ("Add Folder…", self.add_folder),
-                ("Add Files…", self.add_files),
+                ("Add to Library…", self.add_to_library),
                 ("Rescan Folders and Files", self.rescan),
                 ("Manage Excluded Files…", self._show_excluded_files),
                 ("Reset All ‘Don’t Ask Again’ Prompts", self._reset_confirmation_prompts),
@@ -1246,6 +1191,8 @@ class MainWindow(QMainWindow):
         seek_row = QHBoxLayout()
         self.time_label = QLabel("0:00")
         self.duration_label = QLabel("0:00")
+        self.time_label.setObjectName("elapsedTime")
+        self.duration_label.setObjectName("trackDuration")
         self.seek = QSlider(Qt.Horizontal)
         self.seek.setRange(0, 1000)
         self.seek.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
@@ -1347,7 +1294,7 @@ class MainWindow(QMainWindow):
         if feedback is None:
             feedback = self.playlist_feedback = QLabel()
             feedback.setObjectName("playlistFeedback")
-            feedback.setWordWrap(True)
+        feedback.setWordWrap(True)
         feedback.setAlignment(Qt.AlignCenter)
         feedback.setMinimumWidth(0)
         feedback.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -1697,23 +1644,15 @@ class MainWindow(QMainWindow):
         self.refresh_library()
 
     def add_to_library(self):
-        dialog = _LibrarySourceDialog(self, str(Path.home()))
-        if dialog.exec() == QDialog.Accepted and dialog.selected_path():
-            self._start_scan([dialog.selected_path()])
-        dialog.deleteLater()
-
-    def add_folder(self):
-        folder = QFileDialog.getExistingDirectory(self, "Add music folder", str(Path.home()))
-        if folder:
-            self._start_scan([folder])
-
-    def add_files(self):
-        extensions = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Add music files", str(Path.home()), f"Audio files ({extensions})"
+        dialog = _LibrarySourceDialog(
+            self, self.settings.value("library/import_dir", str(Path.home()))
         )
-        if files:
-            self._start_scan(files)
+        if dialog.exec() == QDialog.Accepted:
+            paths = [dialog.folder] if dialog.folder else dialog.selectedFiles()
+            if paths:
+                self.settings.setValue("library/import_dir", dialog.directory().absolutePath())
+                self._start_scan(paths)
+        dialog.deleteLater()
 
     def _show_excluded_files(self):
         dialog = QDialog(self.settings_dialog)
@@ -1753,7 +1692,6 @@ class MainWindow(QMainWindow):
     def _reset_confirmation_prompts(self):
         self.settings.setValue("library/confirm_remove", True)
         self.settings.setValue("library/prevent_reimport", False)
-        self.settings.setValue("playlists/confirm_delete", True)
         QMessageBox.information(self.settings_dialog, APP_NAME, "Confirmation prompts restored.")
 
     def rescan(self):
@@ -1775,8 +1713,9 @@ class MainWindow(QMainWindow):
     def _scan_progress(self, done, total, path):
         message = f"Scanning {done}/{total}"
         if path:
-            message += f": {Path(path).name}"
-        self._show_status(message)
+            name = " ".join(Path(path).name.splitlines())
+            message += f": {name}"
+        self._show_status(message, single_line=True)
 
     def _scan_finished(self, added, updated):
         self.refresh_library()
@@ -2658,15 +2597,22 @@ class MainWindow(QMainWindow):
             message += f" {duplicate} already in the playlist."
         self._show_playlist_feedback(message)
 
-    def _show_status(self, message, timeout=0):
+    def _show_status(self, message, timeout=0, *, single_line=False):
         label = getattr(self, "playlist_feedback", None)
         if label is None:
             return
         label.setTextFormat(Qt.PlainText)
+        label.setToolTip(message)
+        label.setWordWrap(not single_line)
+        if single_line:
+            message = label.fontMetrics().elidedText(
+                message, Qt.ElideRight, label.contentsRect().width()
+            )
         label.setText(message)
-        label.setProperty("active", bool(timeout))
-        label.style().unpolish(label)
-        label.style().polish(label)
+        if label.property("active") != bool(timeout):
+            label.setProperty("active", bool(timeout))
+            label.style().unpolish(label)
+            label.style().polish(label)
         label.show()
         timer = getattr(self, "_feedback_timer", None)
         if timer is not None:
@@ -2681,6 +2627,7 @@ class MainWindow(QMainWindow):
     def _clear_playlist_feedback(self):
         label = self.playlist_feedback
         label.clear()
+        label.setToolTip("")
         label.setProperty("active", False)
         label.style().unpolish(label)
         label.style().polish(label)

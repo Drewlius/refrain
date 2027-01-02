@@ -666,45 +666,56 @@ def test_delete_playlist_cancels_and_keeps_playlist(window, monkeypatch):
 
     def fake_exec(dialog):
         seen["title"] = dialog.windowTitle()
-        seen["checkboxes"] = [box.text() for box in dialog.findChildren(QCheckBox)]
+        seen["default"] = (
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Cancel).isDefault()
+        )
         return QDialog.Rejected
 
     monkeypatch.setattr(QDialog, "exec", fake_exec)
     window._delete_playlist(playlist_id)
     assert seen["title"] == "Delete Playlist"
-    assert "Don't ask me again." in seen["checkboxes"]
+    assert seen["default"]
     assert [item["id"] for item in library.playlists()] == [playlist_id]
     assert window.settings.value("playlists/confirm_delete", True, type=bool) is True
 
 
-def test_delete_playlist_dont_ask_again_suppresses_prompt(window, monkeypatch):
+def test_delete_key_requires_confirmation_even_with_old_preference(window):
     window, library, _player = window
     playlist_id = library.create_playlist("Delete Me")
 
-    def fake_exec(dialog):
-        for box in dialog.findChildren(QCheckBox):
-            if box.text() == "Don't ask me again.":
-                box.setChecked(True)
-        return QDialog.Accepted
-
-    monkeypatch.setattr(QDialog, "exec", fake_exec)
-    window._delete_playlist(playlist_id)
-    assert library.playlists() == []
-    assert window.settings.value("playlists/confirm_delete", True, type=bool) is False
-
-    second_id = library.create_playlist("Delete Me Too")
-    window._delete_playlist(second_id)
-    assert library.playlists() == []
-
-
-def test_reset_confirmation_prompts_restores_playlist_delete_prompt(window, monkeypatch):
-    window, _library, _player = window
     window.settings.setValue("playlists/confirm_delete", False)
+    window.show()
+    window.show_playlist(playlist_id)
+    window.refresh_playlists()
+    window.playlists_list.setCurrentRow(0)
+    window.playlists_list.setFocus()
+    _app.processEvents()
+    seen = []
+
+    def confirm():
+        dialog = _app.activeModalWidget()
+        if dialog:
+            seen.append(dialog.windowTitle())
+            buttons = dialog.findChild(QDialogButtonBox)
+            for button in buttons.buttons():
+                if buttons.buttonRole(button) == QDialogButtonBox.DestructiveRole:
+                    button.click()
+                    return
+            dialog.reject()
+
+    QTimer.singleShot(0, confirm)
+    QTest.keyClick(window.playlists_list, Qt.Key_Delete)
+    _app.processEvents()
+    assert seen == ["Delete Playlist"]
+    assert library.playlists() == []
+
+
+def test_reset_confirmation_prompts_restores_library_prompt(window, monkeypatch):
+    window, _library, _player = window
     window.settings.setValue("library/confirm_remove", False)
     window.settings_dialog = window
     monkeypatch.setattr(main_window.QMessageBox, "information", lambda *args, **kwargs: None)
     window._reset_confirmation_prompts()
-    assert window.settings.value("playlists/confirm_delete", True, type=bool) is True
     assert window.settings.value("library/confirm_remove", True, type=bool) is True
 
 
@@ -715,7 +726,7 @@ def test_add_to_library_scans_selected_path(window, monkeypatch, tmp_path):
     monkeypatch.setattr(window, "_start_scan", scanned.append)
 
     def fake_exec(dialog):
-        dialog._selected_path = str(tmp_path)
+        dialog.folder = str(tmp_path)
         return QDialog.Accepted
 
     monkeypatch.setattr(main_window._LibrarySourceDialog, "exec", fake_exec)
@@ -735,57 +746,63 @@ def _library_source_dialog(window, tmp_path):
     return dialog
 
 
-def _click_row(dialog, path):
-    view = dialog._view
+def _click_source(dialog, path):
+    dialog.setViewMode(main_window.QFileDialog.Detail)
+    view = dialog.findChild(main_window.QAbstractItemView, "treeView")
+    QTest.qWait(50)
     index = view.model().index(str(path))
-    assert index.isValid()
-    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(index).center())
+    rect = view.visualRect(index)
+    assert rect.isValid()
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=rect.center())
     _app.processEvents()
-    return view
 
 
-def test_library_source_dialog_single_click_selects_directory_only(window, tmp_path):
+def test_library_source_dialog_selected_folder(window, tmp_path):
     window, _library, _player = window
     music_dir = tmp_path / "Music"
     music_dir.mkdir()
     dialog = _library_source_dialog(window, tmp_path)
-    _click_row(dialog, music_dir)
-    assert dialog.result() == QDialog.Rejected
-    assert dialog.selected_path() is None
-    assert dialog._add_button.isEnabled()
-    dialog._add_button.click()
+    _click_source(dialog, music_dir)
+    dialog.folder_button.click()
     assert dialog.result() == QDialog.Accepted
-    assert dialog.selected_path() == str(music_dir)
+    assert dialog.folder == str(music_dir)
 
 
-def test_library_source_dialog_double_click_enters_directory_then_file(window, tmp_path):
+def test_library_source_dialog_current_folder(window, tmp_path):
     window, _library, _player = window
     music_dir = tmp_path / "Music"
     music_dir.mkdir()
-    song = music_dir / "Song.mp3"
-    song.write_bytes(b"")
     dialog = _library_source_dialog(window, tmp_path)
-    view = dialog._view
-    view.activated.emit(view.model().index(str(music_dir)))
-    _app.processEvents()
-    assert dialog.result() == QDialog.Rejected
-    assert dialog.current_directory() == str(music_dir)
-    _click_row(dialog, song)
-    assert dialog.selected_path() is None
-    dialog._add_button.click()
+    dialog.setDirectory(str(music_dir))
+    dialog.folder_button.click()
     assert dialog.result() == QDialog.Accepted
-    assert dialog.selected_path() == str(song)
+    assert dialog.folder == str(music_dir)
 
 
-def test_library_source_dialog_double_click_file_opens_it(window, tmp_path):
+def test_library_source_dialog_open_file(window, tmp_path):
     window, _library, _player = window
     song = tmp_path / "Song.mp3"
     song.write_bytes(b"")
     dialog = _library_source_dialog(window, tmp_path)
-    dialog._view.activated.emit(dialog._view.model().index(str(song)))
-    _app.processEvents()
+    _click_source(dialog, song)
+    dialog.accept()
     assert dialog.result() == QDialog.Accepted
-    assert dialog.selected_path() == str(song)
+    assert dialog.selectedFiles() == [str(song)]
+    assert dialog.folder is None
+
+
+def test_scan_progress_keeps_layout_stable(window):
+    window, _library, _player = window
+    window.show()
+    _app.processEvents()
+    sizes = set()
+    for i in range(100):
+        name = ("long track " * 20 if i % 2 else "a") + ".mp3"
+        window._scan_progress(i, 100, name)
+        _app.processEvents()
+        sizes.add((window.width(), window.height(), window.table.height(), window.play_button.y()))
+        assert name in window.playlist_feedback.toolTip()
+    assert len(sizes) == 1
 
 
 def test_sidebar_bottom_actions_are_themed_icons(window):
